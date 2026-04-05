@@ -22,6 +22,15 @@ vi.mock('../../scoring/engine.js', () => ({
   scoreResponse: vi.fn(),
 }));
 
+vi.mock('../../tasks/filter.js', () => ({
+  filterTasks: vi.fn((tasks: any[], _filters: string[]) => tasks),
+  getAvailableFilters: vi.fn(() => ({ names: ['basic-arithmetic', 'capital-of-france'], categories: ['reasoning', 'general_knowledge'] })),
+}));
+
+vi.mock('../../utils/retry.js', () => ({
+  withRetry: vi.fn((fn: () => Promise<any>) => fn()),
+}));
+
 const mockInsertRun = vi.fn().mockReturnValue({ run: vi.fn() });
 const mockInsertResult = vi.fn().mockReturnValue({ run: vi.fn() });
 const mockUpdateSet = vi.fn().mockReturnValue({
@@ -50,10 +59,15 @@ import { loadConfig } from '../../config/loader.js';
 import { loadTasks } from '../../tasks/loader.js';
 import { scoreResponse } from '../../scoring/engine.js';
 import { registerRunCommand } from '../commands/run.js';
+import { filterTasks, getAvailableFilters } from '../../tasks/filter.js';
+import { withRetry } from '../../utils/retry.js';
 
 const mockLoadConfig = vi.mocked(loadConfig);
 const mockLoadTasks = vi.mocked(loadTasks);
 const mockScoreResponse = vi.mocked(scoreResponse);
+const mockFilterTasks = vi.mocked(filterTasks);
+const mockGetAvailableFilters = vi.mocked(getAvailableFilters);
+const mockWithRetry = vi.mocked(withRetry);
 
 const testConfig = {
   models: [
@@ -91,6 +105,7 @@ describe('run command', () => {
     registerRunCommand(program);
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
 
     // Default mock returns
     mockLoadTasks.mockReturnValue(testTasks as any);
@@ -176,5 +191,158 @@ describe('run command', () => {
     expect(errOutput).toContain('GPT-4o');
 
     mockExit.mockRestore();
+  });
+
+  it('--tasks flag filters tasks by calling filterTasks', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockFilterTasks.mockReturnValueOnce([testTasks[0]] as any);
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'gpt-4o',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+
+    await program.parseAsync(['run', '--models', 'GPT-4o', '--tasks', 'reasoning'], { from: 'user' });
+
+    expect(mockFilterTasks).toHaveBeenCalledWith(testTasks, ['reasoning']);
+    // Only 1 filtered task x 1 model = 1 call
+    expect(mockComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('--tasks with invalid value shows error with available options', async () => {
+    const mockExit = vi.spyOn(process, 'exit').mockImplementation(() => { throw new Error('process.exit'); });
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockFilterTasks.mockReturnValueOnce([]);
+
+    await expect(
+      program.parseAsync(['run', '--models', 'GPT-4o', '--tasks', 'nonexistent'], { from: 'user' })
+    ).rejects.toThrow();
+
+    const errOutput = vi.mocked(console.error).mock.calls.map(c => c.join(' ')).join(' ');
+    expect(errOutput).toContain('No matching tasks found');
+    expect(errOutput).toContain('basic-arithmetic');
+    expect(errOutput).toContain('reasoning');
+
+    mockExit.mockRestore();
+  });
+
+  it('summary header shows models, tasks, and parameters', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'gpt-4o',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+
+    await program.parseAsync(['run', '--models', 'GPT-4o'], { from: 'user' });
+
+    const logOutput = vi.mocked(console.log).mock.calls.map(c => c.join(' ')).join('\n');
+    expect(logOutput).toContain('=== Benchmark Run ===');
+    expect(logOutput).toContain('temperature=');
+    expect(logOutput).toContain('max_tokens=');
+  });
+
+  it('progress output shows model and task counts', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'gpt-4o',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+
+    await program.parseAsync(['run', '--models', 'GPT-4o'], { from: 'user' });
+
+    const writeOutput = vi.mocked(process.stdout.write).mock.calls.map(c => String(c[0])).join('\n');
+    expect(writeOutput).toContain('[model 1/');
+    expect(writeOutput).toContain('[task 1/');
+    expect(writeOutput).toContain('[task 2/');
+  });
+
+  it('failed task records result with score null', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    // First call fails, second succeeds
+    mockWithRetry
+      .mockRejectedValueOnce(new Error('timeout'))
+      .mockImplementation((fn: any) => fn());
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'gpt-4o',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+
+    await program.parseAsync(['run', '--models', 'GPT-4o'], { from: 'user' });
+
+    // First task failed, second succeeded = 2 result inserts
+    expect(mockInsertResult).toHaveBeenCalledTimes(2);
+    const failedResult = mockInsertResult.mock.calls[0][0];
+    expect(failedResult.score).toBeNull();
+    expect(failedResult.response).toContain('timeout');
+  });
+
+  it('run status is partial when model skipped', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    let callCount = 0;
+    mockWithRetry.mockImplementation((fn: any) => {
+      callCount++;
+      // First 2 calls (model 1, all tasks) fail; rest succeed
+      if (callCount <= testTasks.length) {
+        return Promise.reject(new Error('connection error'));
+      }
+      return fn();
+    });
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'qwen-2.5',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+
+    await program.parseAsync(['run'], { from: 'user' });
+
+    // Check status was set to 'partial'
+    expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'partial' })
+    );
+  });
+
+  it('run status is failed when all models fail', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockWithRetry.mockRejectedValue(new Error('all broken'));
+
+    await program.parseAsync(['run'], { from: 'user' });
+
+    expect(mockUpdateSet).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'failed' })
+    );
+  });
+
+  it('run summary lists completed and skipped models', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    let callCount = 0;
+    mockWithRetry.mockImplementation((fn: any) => {
+      callCount++;
+      // First model (2 tasks) fails; second model succeeds
+      if (callCount <= testTasks.length) {
+        return Promise.reject(new Error('connection error'));
+      }
+      return fn();
+    });
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'qwen-2.5',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+
+    await program.parseAsync(['run'], { from: 'user' });
+
+    const logOutput = vi.mocked(console.log).mock.calls.map(c => c.join(' ')).join('\n');
+    expect(logOutput).toContain('=== Run Summary ===');
+    expect(logOutput).toContain('Skipped:');
+    expect(logOutput).toContain('GPT-4o');
   });
 });
