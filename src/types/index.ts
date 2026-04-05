@@ -39,6 +39,8 @@ export interface TaskResult {
   prompt: string;
   response: string;
   score: number | null;
+  scoringMethod?: string;
+  scoringDetails?: string;  // JSON string of ScoringDetails
   latencyMs: number;
   promptTokens: number;
   completionTokens: number;

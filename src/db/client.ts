@@ -43,6 +43,8 @@ export function initDb(dbPath?: string): void {
     prompt TEXT NOT NULL,
     response TEXT NOT NULL,
     score REAL,
+    scoring_method TEXT,
+    scoring_details TEXT,
     latency_ms INTEGER,
     prompt_tokens INTEGER,
     completion_tokens INTEGER,

@@ -16,6 +16,8 @@ export const results = sqliteTable('results', {
   prompt: text('prompt').notNull(),
   response: text('response').notNull(),
   score: real('score'),
+  scoringMethod: text('scoring_method'),
+  scoringDetails: text('scoring_details'),
   latencyMs: integer('latency_ms'),
   promptTokens: integer('prompt_tokens'),
   completionTokens: integer('completion_tokens'),

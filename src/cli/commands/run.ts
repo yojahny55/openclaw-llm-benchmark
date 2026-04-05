@@ -5,8 +5,9 @@ import { getDb, initDb } from '../../db/client.js';
 import { runs, results } from '../../db/schema.js';
 import { eq } from 'drizzle-orm';
 import chalk from 'chalk';
-
-const TEST_PROMPT = 'What is 2 + 2? Reply with just the number.';
+import { loadTasks } from '../../tasks/loader.js';
+import { scoreResponse } from '../../scoring/engine.js';
+import type { ScoringResult } from '../../scoring/types.js';
 
 export function registerRunCommand(program: Command): void {
   program
@@ -52,43 +53,78 @@ export function registerRunCommand(program: Command): void {
           status: 'running',
         }).run();
 
-        // Create provider
+        // Create provider and load tasks
         const provider = new OpenClawProvider(config.openclaw.base_url, apiKey);
+        const tasks = loadTasks();
 
         console.log(chalk.bold('Running benchmark...'));
-        console.log(chalk.dim(`Test prompt: "${TEST_PROMPT}"`));
+        console.log(chalk.dim(`${tasks.length} tasks across ${new Set(tasks.map(t => t.category)).size} categories`));
         console.log();
 
         for (const model of modelsToRun) {
           console.log(chalk.blue(`Testing ${model.name} (${model.id})...`));
-          try {
-            const response = await provider.complete({
-              model: model.id,
-              messages: [{ role: 'user', content: TEST_PROMPT }],
-              temperature: config.defaults.temperature,
-              maxTokens: config.defaults.max_tokens,
-            });
+          let passCount = 0;
+          let failCount = 0;
 
-            // Save result immediately (per D-19 incremental persistence)
-            db.insert(results).values({
-              id: crypto.randomUUID(),
-              runId,
-              model: model.id,
-              taskName: 'test-prompt',
-              prompt: TEST_PROMPT,
-              response: response.content,
-              score: null,
-              latencyMs: response.latencyMs,
-              promptTokens: response.usage.promptTokens,
-              completionTokens: response.usage.completionTokens,
-              createdAt: new Date().toISOString(),
-            }).run();
+          for (const task of tasks) {
+            try {
+              // Build messages array with optional system prompt
+              const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [];
+              if ('system_prompt' in task && task.system_prompt) {
+                messages.push({ role: 'system', content: task.system_prompt });
+              }
+              messages.push({ role: 'user', content: task.prompt });
 
-            console.log(chalk.green(`  Response: ${response.content}`));
-            console.log(chalk.dim(`  Latency: ${response.latencyMs}ms | Tokens: ${response.usage.promptTokens}+${response.usage.completionTokens}`));
-          } catch (error) {
-            console.error(chalk.red(`  Error: ${error instanceof Error ? error.message : String(error)}`));
+              const response = await provider.complete({
+                model: model.id,
+                messages,
+                temperature: config.defaults.temperature,
+                maxTokens: config.defaults.max_tokens,
+              });
+
+              // Score the response
+              const scoringResult: ScoringResult = scoreResponse(task, response.content);
+
+              if (scoringResult.pass) {
+                passCount++;
+              } else {
+                failCount++;
+              }
+
+              // Save result with scoring metadata
+              db.insert(results).values({
+                id: crypto.randomUUID(),
+                runId,
+                model: model.id,
+                taskName: task.name,
+                prompt: task.prompt,
+                response: response.content,
+                score: scoringResult.score,
+                scoringMethod: scoringResult.method,
+                scoringDetails: JSON.stringify(scoringResult.details),
+                latencyMs: response.latencyMs,
+                promptTokens: response.usage.promptTokens,
+                completionTokens: response.usage.completionTokens,
+                createdAt: new Date().toISOString(),
+              }).run();
+
+              // Display scoring transparency
+              const scoreColor = scoringResult.pass ? chalk.green : chalk.red;
+              const passLabel = scoringResult.pass ? 'PASS' : 'FAIL';
+              console.log(`  ${scoreColor(`[${task.name}]`)} Score: ${scoreColor(`${scoringResult.score}/5`)} ${scoreColor(passLabel)} (${scoringResult.method})`);
+
+              const matchInfo = scoringResult.details.matchInfo.length > 120
+                ? scoringResult.details.matchInfo.slice(0, 120) + '...'
+                : scoringResult.details.matchInfo;
+              console.log(chalk.dim(`    ${matchInfo}`));
+            } catch (error) {
+              failCount++;
+              console.error(chalk.red(`  [${task.name}] Error: ${error instanceof Error ? error.message : String(error)}`));
+            }
           }
+
+          console.log();
+          console.log(`  ${chalk.bold('Summary:')} ${chalk.green(`${passCount} passed`)} / ${chalk.red(`${failCount} failed`)} out of ${tasks.length} tasks`);
           console.log();
         }
 
