@@ -1,17 +1,17 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.0
-milestone_name: MVP
-status: complete
-stopped_at: Milestone v1.0 complete
-last_updated: "2026-04-05T21:40:21.117Z"
-last_activity: 2026-04-05
+milestone: v1.1
+milestone_name: LLM-as-Judge & Documentation
+status: planning
+stopped_at: Phase 5 context gathered
+last_updated: "2026-04-05T23:40:35.468Z"
+last_activity: 2026-04-05 -- v1.1 roadmap created
 progress:
   total_phases: 4
-  completed_phases: 4
-  total_plans: 8
-  completed_plans: 8
-  percent: 100
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 57
 ---
 
 # Project State
@@ -21,16 +21,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-04-05)
 
 **Core value:** Produce clear, comparable benchmark results across multiple LLM models so the user can make an informed decision about which model to use in OpenClaw.
-**Current focus:** Planning next milestone
+**Current focus:** Phase 5 - Judge Foundation & Engine
 
 ## Current Position
 
-Phase: Complete
-Plan: N/A
-Status: v1.0 MVP shipped — ready for next milestone
-Last activity: 2026-04-05
+Phase: 5 of 8 (Judge Foundation & Engine)
+Plan: 0 of 2 in current phase
+Status: Ready to plan
+Last activity: 2026-04-05 -- v1.1 roadmap created
 
-Progress: [██████████] 100%
+Progress: [||||||||||||..........] 57% (8/14 plans complete across all milestones)
 
 ## Performance Metrics
 
@@ -54,6 +54,12 @@ Progress: [██████████] 100%
 ### Decisions
 
 Decisions archived in PROJECT.md Key Decisions table.
+Recent decisions affecting current work:
+
+- v1.1: Zero new dependencies -- existing openai SDK handles judge calls natively
+- v1.1: Pointwise 1-5 scale (not pairwise) to avoid cost explosion
+- v1.1: Judge scores stored as nullable columns on existing results table (not separate table)
+- v1.1: Judge response schema must use z.object() not z.discriminatedUnion() (openai SDK limitation)
 
 ### Pending Todos
 
@@ -62,9 +68,12 @@ None.
 ### Blockers/Concerns
 
 - Drizzle ORM is pre-1.0 (v0.45.x); pin versions, have fallback plan
+- OpenClaw structured output compatibility with zodResponseFormat needs empirical confirmation (Phase 6 -- regex fallback exists)
+- Judge prompt score distribution may cluster narrowly; calibrate anchors for scores 1 and 5 (Phase 5)
+- Terminal width with 6+ models and dual-column tables may need stacked format fallback (Phase 7)
 
 ## Session Continuity
 
-Last session: 2026-04-05
-Stopped at: Milestone v1.0 complete
-Resume file: None
+Last session: 2026-04-05T23:40:35.466Z
+Stopped at: Phase 5 context gathered
+Resume file: .planning/phases/05-judge-foundation-engine/05-CONTEXT.md
