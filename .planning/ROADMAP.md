@@ -47,7 +47,7 @@ Plans:
 **Plans**: 2 plans
 
 Plans:
-- [ ] 02-01-PLAN.md — Task schema, loader, and scoring engine with four scoring methods
+- [x] 02-01-PLAN.md — Task schema, loader, and scoring engine with four scoring methods
 - [ ] 02-02-PLAN.md — 15 benchmark task YAML files, tasks CLI command, DB schema extension, run command scoring integration
 
 ### Phase 3: Benchmark Orchestration & Reliability

@@ -24,14 +24,14 @@ Requirements for initial release. Each maps to roadmap phases.
 ### Benchmark Tasks
 
 - [ ] **TASK-01**: System includes 12-16 predefined tasks across 4 categories (reasoning, coding, instruction following, general knowledge)
-- [ ] **TASK-02**: Each task defines: prompt, category, expected output or evaluation criteria, and scoring method
+- [x] **TASK-02**: Each task defines: prompt, category, expected output or evaluation criteria, and scoring method
 - [ ] **TASK-03**: Tasks are defined as YAML files that can be inspected and understood by the user
 - [ ] **TASK-04**: User can list available tasks with `llm-bench tasks`
 
 ### Scoring Engine
 
-- [ ] **SCOR-01**: System scores tasks using deterministic methods: exact match, contains check, regex match
-- [ ] **SCOR-02**: System supports constraint verification for instruction-following tasks (word count, format rules)
+- [x] **SCOR-01**: System scores tasks using deterministic methods: exact match, contains check, regex match
+- [x] **SCOR-02**: System supports constraint verification for instruction-following tasks (word count, format rules)
 - [ ] **SCOR-03**: Each task result includes: score (0-5), raw model response, scoring method used, and pass/fail
 - [ ] **SCOR-04**: Scoring is transparent — user can see why a score was assigned
 
@@ -106,11 +106,11 @@ Which phases cover which requirements. Updated during roadmap creation.
 | MODL-02 | Phase 1 | Complete |
 | MODL-03 | Phase 1 | Complete |
 | TASK-01 | Phase 2 | Pending |
-| TASK-02 | Phase 2 | Pending |
+| TASK-02 | Phase 2 | Complete |
 | TASK-03 | Phase 2 | Pending |
 | TASK-04 | Phase 2 | Pending |
-| SCOR-01 | Phase 2 | Pending |
-| SCOR-02 | Phase 2 | Pending |
+| SCOR-01 | Phase 2 | Complete |
+| SCOR-02 | Phase 2 | Complete |
 | SCOR-03 | Phase 2 | Pending |
 | SCOR-04 | Phase 2 | Pending |
 | RSLT-01 | Phase 4 | Pending |
