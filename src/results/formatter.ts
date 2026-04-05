@@ -1,0 +1,225 @@
+import Table from 'cli-table3';
+import chalk from 'chalk';
+import type { RunListEntry, CategoryRollup } from './types.js';
+
+/**
+ * Format a score as a colored "X/5" string.
+ * - 5: green
+ * - 3-4: yellow
+ * - 0-2: red
+ * - null: gray "--"
+ */
+export function formatScore(score: number | null): string {
+  if (score === null) return chalk.gray('--');
+
+  const label = Number.isInteger(score) ? `${score}/5` : `${score}/5`;
+
+  if (score === 5) return chalk.green(label);
+  if (score >= 3) return chalk.yellow(label);
+  return chalk.red(label);
+}
+
+/**
+ * Truncate a response string to maxLength, appending "..." if truncated.
+ */
+export function truncateResponse(response: string, maxLength: number = 200): string {
+  if (response.length <= maxLength) return response;
+  return response.slice(0, maxLength) + '...';
+}
+
+/**
+ * Build an ASCII comparison table with models as columns and tasks as rows.
+ * Includes an "Overall" row at the bottom with mean per model.
+ */
+export function buildComparisonTable(
+  models: string[],
+  taskResults: Map<string, Map<string, number | null>>,
+): string {
+  const table = new Table({
+    head: [chalk.bold('Task'), ...models.map(m => chalk.bold(m))],
+    style: { head: [] },
+  });
+
+  const modelSums = new Map<string, { total: number; count: number }>();
+  for (const m of models) {
+    modelSums.set(m, { total: 0, count: 0 });
+  }
+
+  for (const [taskName, modelScores] of taskResults) {
+    const row = [taskName, ...models.map(m => {
+      const score = modelScores.get(m) ?? null;
+      if (score !== null) {
+        const sums = modelSums.get(m)!;
+        sums.total += score;
+        sums.count += 1;
+      }
+      return formatScore(score);
+    })];
+    table.push(row);
+  }
+
+  // Overall row with means
+  const overallRow = [chalk.bold('Overall'), ...models.map(m => {
+    const sums = modelSums.get(m)!;
+    if (sums.count === 0) return formatScore(null);
+    const mean = Math.round((sums.total / sums.count) * 10) / 10;
+    return formatScore(mean);
+  })];
+  table.push(overallRow);
+
+  return table.toString();
+}
+
+/**
+ * Build a category summary table showing mean per category per model.
+ * Each category row shows "CategoryName (N tasks)".
+ * Includes an "Overall" row with overall mean per model.
+ */
+export function buildCategorySummary(rollups: CategoryRollup[], models: string[]): string {
+  const table = new Table({
+    head: [chalk.bold('Category'), ...models.map(m => chalk.bold(m))],
+    style: { head: [] },
+  });
+
+  const modelSums = new Map<string, { total: number; count: number }>();
+  for (const m of models) {
+    modelSums.set(m, { total: 0, count: 0 });
+  }
+
+  for (const rollup of rollups) {
+    const row = [
+      `${rollup.category} (${rollup.taskCount} task${rollup.taskCount === 1 ? '' : 's'})`,
+      ...models.map(m => {
+        const score = rollup.scores.get(m) ?? null;
+        if (score !== null) {
+          const sums = modelSums.get(m)!;
+          sums.total += score;
+          sums.count += 1;
+        }
+        return formatScore(score);
+      }),
+    ];
+    table.push(row);
+  }
+
+  // Overall row
+  const overallRow = [chalk.bold('Overall'), ...models.map(m => {
+    const sums = modelSums.get(m)!;
+    if (sums.count === 0) return formatScore(null);
+    const mean = Math.round((sums.total / sums.count) * 10) / 10;
+    return formatScore(mean);
+  })];
+  table.push(overallRow);
+
+  return table.toString();
+}
+
+/**
+ * Compute category rollups from per-task results.
+ * Groups tasks by category using the provided map, computing mean of non-null scores per model.
+ */
+export function computeCategoryRollups(
+  models: string[],
+  taskResults: Map<string, Map<string, number | null>>,
+  taskCategoryMap: Map<string, string>,
+): CategoryRollup[] {
+  // Group tasks by category
+  const categories = new Map<string, string[]>(); // category -> task names
+  for (const [taskName] of taskResults) {
+    const category = taskCategoryMap.get(taskName) ?? 'unknown';
+    if (!categories.has(category)) {
+      categories.set(category, []);
+    }
+    categories.get(category)!.push(taskName);
+  }
+
+  const rollups: CategoryRollup[] = [];
+
+  for (const [category, taskNames] of categories) {
+    const scores = new Map<string, number | null>();
+
+    for (const model of models) {
+      let total = 0;
+      let count = 0;
+
+      for (const taskName of taskNames) {
+        const modelScores = taskResults.get(taskName);
+        const score = modelScores?.get(model) ?? null;
+        if (score !== null) {
+          total += score;
+          count += 1;
+        }
+      }
+
+      scores.set(model, count > 0 ? Math.round((total / count) * 10) / 10 : null);
+    }
+
+    rollups.push({
+      category,
+      taskCount: taskNames.length,
+      scores,
+    });
+  }
+
+  // Sort by category name for consistent output
+  rollups.sort((a, b) => a.category.localeCompare(b.category));
+
+  return rollups;
+}
+
+/**
+ * Build a table listing recent runs with row numbers, dates, models, task counts, and status.
+ */
+export function buildRunListTable(entries: RunListEntry[]): string {
+  const table = new Table({
+    head: [
+      chalk.bold('#'),
+      chalk.bold('Date'),
+      chalk.bold('Models'),
+      chalk.bold('Tasks'),
+      chalk.bold('Status'),
+    ],
+    style: { head: [] },
+  });
+
+  for (const entry of entries) {
+    table.push([
+      String(entry.rowNumber),
+      entry.date,
+      entry.models.join(', '),
+      String(entry.taskCount),
+      entry.status,
+    ]);
+  }
+
+  return table.toString();
+}
+
+/**
+ * Build a detailed per-model view of task results with optional response truncation.
+ */
+export function buildDetailView(
+  models: string[],
+  taskResults: Map<string, Map<string, { score: number | null; response: string }>>,
+  verbose: boolean,
+): string {
+  const lines: string[] = [];
+
+  for (const model of models) {
+    lines.push('');
+    lines.push(chalk.bold.underline(model));
+    lines.push('');
+
+    for (const [taskName, modelResults] of taskResults) {
+      const result = modelResults.get(model);
+      if (!result) continue;
+
+      lines.push(`  ${chalk.bold(taskName)}: ${formatScore(result.score)}`);
+      const response = verbose ? result.response : truncateResponse(result.response);
+      lines.push(`  ${chalk.dim('Response:')} ${response}`);
+      lines.push('');
+    }
+  }
+
+  return lines.join('\n');
+}
