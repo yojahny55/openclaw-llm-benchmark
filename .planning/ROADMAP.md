@@ -64,7 +64,7 @@ Plans:
 
 Plans:
 - [x] 03-01-PLAN.md — Task filtering module and generic retry utility with error classification
-- [ ] 03-02-PLAN.md — Wire filtering, progress, retry, failure handling, and run summary into run command
+- [x] 03-02-PLAN.md — Wire filtering, progress, retry, failure handling, and run summary into run command
 
 ### Phase 4: Results & Comparison
 **Goal**: User can view, compare, and review benchmark results across models and across runs
