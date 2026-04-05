@@ -1,0 +1,13 @@
+openclaw:
+  base_url: "http://localhost:3000/v1"
+  # api_key: "sk-..." # or use OPENCLAW_API_KEY env var
+
+models:
+  - name: "GPT-4o"
+    id: "gpt-4o"
+  - name: "Qwen 2.5"
+    id: "qwen-2.5-72b"
+
+defaults:
+  temperature: 0
+  max_tokens: 2048
