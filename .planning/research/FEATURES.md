@@ -1,220 +1,252 @@
-# Feature Research
+# Feature Research: LLM-as-Judge & Documentation
 
-**Domain:** LLM Benchmarking CLI Tool
+**Domain:** LLM Benchmarking CLI -- v1.1 milestone features
 **Researched:** 2026-04-05
-**Confidence:** HIGH
+**Confidence:** HIGH (LLM-as-judge patterns well documented), MEDIUM (documentation scope is judgment call)
+
+## Context
+
+v1.0 shipped with 15 tasks and 4 deterministic scoring methods (exact_match, contains, regex, constraint_check). Scores are 0-5 integers stored in SQLite with `scoringDetails` as JSON string. The existing `scoreResponse(task, response)` function dispatches on `task.scoring_method` via a discriminated union. Comparison tables already display per-task and category-rollup scores.
+
+This research covers what v1.1 needs: LLM-as-judge scoring layered alongside deterministic scoring, and user-facing documentation (README, --help).
+
+---
 
 ## Feature Landscape
 
 ### Table Stakes (Users Expect These)
 
-Features users assume exist. Missing these = product feels incomplete.
+Features that any LLM-as-judge implementation must have. Missing these = the feature feels broken or untrustworthy.
 
-| Feature | Why Expected | Complexity | Notes |
-|---------|--------------|------------|-------|
-| Multi-model execution | The entire point is comparing models side-by-side; every tool (promptfoo, lm-eval-harness, llmfit) does this | MEDIUM | Must support OpenClaw's unified API; model list should be configurable |
-| Predefined task suite | Users need something to run out of the box; zero-config first run is critical | MEDIUM | Cover core categories: reasoning, coding, instruction following, creative writing, knowledge |
-| Structured scoring per task | Without scores, results are just text blobs; every benchmark tool produces numeric scores | MEDIUM | Use simple integer scales (0-3 or 0-5) per task; categorical beats float for LLM-judged tasks |
-| Comparison table output | Terminal table showing models as columns, tasks as rows, scores in cells; this IS the deliverable | LOW | ASCII table in terminal; use a library like `cli-table3` or equivalent |
-| Result persistence | Users run benchmarks over days/weeks and need to revisit results; promptfoo and lm-eval both persist | LOW | JSON files on disk, one per benchmark run, with timestamps and metadata |
-| CLI with sensible defaults | `benchmark run` should work with zero flags; power users add `--models`, `--tasks`, etc. | LOW | Follow CLI conventions: `--help`, `--verbose`, `--output` |
-| Per-task response display | Users need to see what the model actually said, not just the score; trust requires transparency | LOW | Store full responses; show on demand with `benchmark show <run-id> <task>` |
-| Configurable model list | Users have different models available in OpenClaw; hardcoded lists break immediately | LOW | Config file (YAML or JSON) listing models with names and API identifiers |
-| Error handling and retries | API calls fail; rate limits hit; timeouts happen; tool must not crash mid-run | MEDIUM | Retry with exponential backoff; skip failed models gracefully; report partial results |
-| Progress indication | Benchmarks take minutes to hours; silent CLI feels broken | LOW | Show which model/task is running, how many remain; spinner or progress bar |
+| Feature | Why Expected | Complexity | Dependency on Existing System |
+|---------|--------------|------------|-------------------------------|
+| Rubric-based judge prompt per task | Without a rubric, the judge is just "rate this" -- produces inconsistent, uninterpretable scores. Every production system (promptfoo, Langfuse, Evidently) uses rubrics. | MEDIUM | Extends task YAML schema with `judge_rubric` field. Existing `TaskSchema` discriminated union needs a new scoring_method variant or an optional overlay. |
+| Integer scoring scale (1-5) matching existing scores | Float scores from LLM judges are noisy and unreliable. Research consensus: categorical integer scales with behavioral anchors produce the most consistent results. 1-5 aligns with existing 0-5 deterministic scale. | LOW | Maps directly to existing `score: real` column in results table. Use 1-5 (not 0-5) since LLMs struggle with "zero" as a meaningful category. |
+| Chain-of-thought reasoning in judge output | The judge must explain WHY it gave a score. Without reasoning: (a) scores are unauditable, (b) the judge itself produces lower-quality evaluations (G-Eval research). | LOW | Store reasoning in `scoringDetails` JSON, same as deterministic `matchInfo`. |
+| Structured JSON output from judge | Judge must return parseable JSON (`{score, reasoning}`) not free text. Free text requires fragile regex parsing. | LOW | Use OpenAI SDK's `response_format: { type: "json_object" }` or a Zod schema for structured output. Already using openai SDK v6. |
+| Configurable judge model | Users must choose which model judges. Default should be the strongest available model, but must be overridable. Hard-coding a judge model breaks when that model is unavailable. | LOW | New `judge` section in config YAML + `--judge` CLI flag on `run` command. Judge model must be callable through OpenClaw like any other model. |
+| Low temperature for judge calls | Judge needs reproducibility, not creativity. Temperature 0 or 0.1 is standard practice. | LOW | Separate `judge_temperature` config, defaulting to 0. Do not reuse the benchmark `defaults.temperature`. |
+| Dual score display in comparison tables | Users need to see BOTH deterministic and judge scores side-by-side to calibrate trust. Showing only one defeats the purpose of having both. | MEDIUM | Extends `buildComparisonTable` and `buildCategorySummary` formatters. Needs a second score column per model, or a combined cell like "4/5 (det) 3/5 (judge)". |
+| Judge score stored separately from deterministic score | Must not overwrite deterministic scores. Both must be queryable independently. | LOW | Add `judgeScore`, `judgeDetails` columns to results table (or a separate `judge_results` table). Existing `score` column stays as deterministic. |
+| README with installation, configuration, and usage | A CLI tool without a README is undiscoverable. The README is the entry point; --help is the reference. | MEDIUM | No code dependency. Content depends on all existing features + v1.1 additions. |
+| --help text on every command | The most important documentation for a CLI tool. Users type `--help` before they read a README. Commander.js generates this from `.description()` and `.option()` calls. | LOW | Already partially present. Audit and improve descriptions on all commands and options. |
 
 ### Differentiators (Competitive Advantage)
 
-Features that set the product apart. Not required, but valuable.
+Features that make this implementation notably better than "basic LLM-as-judge."
 
 | Feature | Value Proposition | Complexity | Notes |
 |---------|-------------------|------------|-------|
-| LLM-as-judge automated scoring | Use a strong model (e.g., GPT-4o) to grade open-ended responses against rubrics; eliminates manual scoring for creative/reasoning tasks | HIGH | Requires a judge model config, rubric per task, and careful prompt engineering; use low temperature (0.1) for reproducibility |
-| Custom task authoring via YAML | Users define their own benchmark tasks in YAML files matching their real workflow; promptfoo's killer feature | MEDIUM | Define: prompt template, evaluation criteria, expected output (optional), category tag |
-| Historical run comparison | Compare results across runs to see if a model improved after provider updates; `benchmark diff <run-a> <run-b>` | MEDIUM | Requires consistent task IDs across runs; diff display showing score deltas |
-| Multiple output formats | Export as JSON (for programmatic use), CSV (for spreadsheets), HTML (for sharing), Markdown (for docs) | LOW | JSON is already stored; CSV/MD/HTML are formatting layers on same data |
-| Task categories with rollup scores | Group tasks by category (reasoning, coding, etc.) and show category-level aggregate scores | LOW | Tag tasks with categories in config; compute mean/median per category |
-| Deterministic scoring for objective tasks | Exact-match, contains-check, regex-match for tasks with known answers (math, factual QA) | LOW | Much simpler than LLM-as-judge; implement first as it needs no judge model |
-| Parallel model execution | Run multiple models concurrently instead of sequentially; cuts wall-clock time significantly | MEDIUM | Respect rate limits per-model; use configurable concurrency limit |
-| Warm-up / consistency runs | Run each task N times and report mean + variance; single-shot results can be noisy | MEDIUM | Configurable `--runs N` flag; store all attempts; report stats |
-| Report generation with commentary | Generate a human-readable summary report with winner declarations per category | LOW | Template-based; "Model X won 4/6 categories; Model Y led in coding tasks" |
+| Per-criterion rubric decomposition | Instead of one holistic score, define 2-4 criteria per task (e.g., "correctness", "completeness", "clarity") with individual scores. Monte Carlo Data's best practice #3: "each evaluation should monitor a single criterion." Produces richer signal than a single number. | HIGH | Each criterion gets its own score; task-level score is the mean. Significantly more complex prompt engineering and storage. Defer to v1.2 unless scope allows. |
+| Few-shot calibration examples in rubrics | Including 1-2 example responses with their expected scores in the judge prompt dramatically improves consistency. Research shows one good example outperforms multiple mediocre ones. | MEDIUM | Adds `examples` array to task YAML rubric. Each example: `{response, score, reasoning}`. Increases prompt length but improves reliability. |
+| Opt-in judge scoring per task | Not every task needs a judge. Factual QA with exact_match does not benefit from LLM judgment. Let task authors opt in with `judge: true` or by providing a rubric. Tasks without rubrics skip judging. | LOW | Clean separation: deterministic scoring runs always; judge scoring runs only when rubric exists AND judge is configured. No wasted API calls. |
+| Judge-only scoring method | New `scoring_method: "llm_judge"` for tasks that ONLY make sense with LLM evaluation (creative writing, open-ended reasoning). These tasks have no deterministic answer. | MEDIUM | New variant in the `TaskSchema` discriminated union. `scoreResponse` returns null/skip for these; only judge scoring applies. |
+| Score agreement tracking | Show when deterministic and judge scores agree vs. disagree. Disagreements flag interesting cases: either the rubric is wrong, the deterministic check is too strict/lenient, or the response is an edge case. | LOW | Computed at display time, not stored. Simple comparison in formatter. |
+| Quick start guide with copy-paste commands | Most CLI README docs fail because they explain concepts before showing commands. A "run your first benchmark in 60 seconds" section with literal copy-paste commands converts readers to users. | LOW | Documentation structure choice, no code complexity. |
+| Usage examples in --help output | Commander.js supports `.addHelpText('after', ...)` for examples. `llm-bench run --help` should show `Examples:\n  llm-bench run\n  llm-bench run -m "GPT-4o" -t coding\n  llm-bench run --judge "GPT-4o"` | LOW | Small addition to each command registration. High impact on discoverability. |
+| Task authoring guide | Document how to write custom tasks with rubrics. The YAML schema is simple but undocumented. Users who can write their own tasks get 10x more value. | LOW | Documentation only. Include annotated examples for each scoring method including the new judge method. |
 
 ### Anti-Features (Commonly Requested, Often Problematic)
 
-Features that seem good but create problems.
-
 | Feature | Why Requested | Why Problematic | Alternative |
 |---------|---------------|-----------------|-------------|
-| Web dashboard / UI | Visual appeal, easier to share results | Massive scope increase for a CLI tool; PROJECT.md explicitly out-of-scope; HTML/Markdown export covers sharing needs | Export to HTML report file; open in browser |
-| Real-time streaming comparison | See model responses as they generate | Complicates comparison logic; responses arrive at different rates; batch is simpler and more reproducible | Batch evaluation with progress indicators |
-| Automated model recommendation | "Just tell me which model to use" | Context-dependent; what matters varies by user workflow; false confidence from automated picks | Present data clearly; let user decide (per PROJECT.md) |
-| Cost tracking per API call | Know how much each model costs | Cost structures change constantly; varies by provider; OpenClaw may not expose cost data | Out of scope per PROJECT.md; document token counts instead (free proxy for cost) |
-| Leaderboard / ranking system | Gamification, quick comparison | Oversimplifies; a model winning on average may lose on the tasks you care about; hides nuance | Category-level scores + overall summary; no single "winner" ranking |
-| Academic benchmark reproduction | Run MMLU, HellaSwag, etc. exactly | Massive dataset overhead; lm-eval-harness already does this better; user needs practical benchmarks, not academic ones | Focus on practical, workflow-relevant tasks; link to lm-eval-harness for academic needs |
-| Direct provider API integration | Bypass OpenClaw for better features | Breaks the single-gateway constraint; multiplies integration complexity; user already has OpenClaw | OpenClaw-only; if a model is not in OpenClaw, it is not benchmarked |
-| Fine-grained token-level analysis | Analyze token probabilities, logprobs | Most API providers do not reliably expose logprobs through gateways; adds complexity without actionable insight for model selection | Report token counts (input/output) as a lightweight alternative |
+| Pairwise comparison judging | Academic gold standard; used in MT-Bench and Chatbot Arena. Judge sees two responses and picks the better one. | Quadratic complexity: N models means N*(N-1)/2 comparisons per task. For 6 models and 15 tasks = 675 judge calls vs 90 for pointwise. Also introduces position bias requiring swap-and-average (doubling to 1350 calls). Massive cost increase for a personal CLI tool. | Pointwise evaluation with rubric. Each response scored independently. 6 models x 15 tasks = 90 judge calls. Linear, predictable cost. |
+| Multi-judge ensemble | Use 3+ judge models and average/vote. Reduces single-judge variance. | Triples API cost and latency. Diminishing returns when the primary judge is already a strong model (GPT-4o class). Adds complexity in aggregation logic. | Single configurable judge model. User can re-run with different judge if they want to compare. |
+| Auto-generated rubrics | LLM generates the rubric from the task prompt automatically. "Just figure out how to score it." | Circular reasoning: the LLM decides what good looks like AND scores against it. Produces inconsistent criteria across runs. Rubrics should be human-authored to encode what the USER values. | Require explicit rubrics in task YAML. Provide templates and examples to make authoring easy. |
+| Judge model self-evaluation | Use the same model as both candidate and judge. | Self-preference bias is well-documented: models rate their own outputs 10-15% higher than equivalent outputs from other models. Defeats the purpose of independent evaluation. | Judge model must be different from candidate models. Enforce this with a warning or error. |
+| Comprehensive API reference docs | Full JSDoc-generated API documentation for every function and type. | This is a CLI tool, not a library. Users interact via commands, not code. API docs add maintenance burden with zero user value. | Document CLI commands and YAML schemas. Internal code is for contributors, not users. |
+| Man pages | Traditional Unix documentation format. | Almost no modern CLI tool ships man pages. Users expect --help and README. Man page generation adds build complexity. | Good --help output + README covers 99% of needs. |
+| Documentation site (Docusaurus/Mintlify) | Professional hosted docs with search, versioning. | Massive overhead for a personal/small-team CLI tool. The README IS the docs. A docs site becomes stale immediately if not maintained. | Single README.md with clear sections. Link to it from --help. |
 
 ## Feature Dependencies
 
 ```
-[Configurable Model List]
+[Judge Model Config]
     |
     v
-[Multi-Model Execution] ----requires----> [Error Handling & Retries]
-    |                                           |
-    v                                           v
-[Predefined Task Suite] ----requires----> [Structured Scoring]
-    |                                           |
-    |                                           v
-    |                                     [Comparison Table Output]
-    |                                           |
-    v                                           v
-[Result Persistence] ----enables----> [Historical Run Comparison]
+[Judge Prompt Construction] ----requires----> [Rubric in Task YAML]
+    |                                              |
+    v                                              v
+[Judge API Call] ----requires----> [Structured JSON Parsing]
+    |                                              |
+    v                                              v
+[Judge Score Storage] ----requires----> [DB Schema Extension]
     |
     v
-[Multiple Output Formats]
+[Dual Score Display] ----requires----> [Existing Comparison Table]
+    |
+    v
+[Score Agreement Tracking] ----enhances----> [Dual Score Display]
 
-[Custom Task Authoring] ----enhances----> [Predefined Task Suite]
-
-[Deterministic Scoring] ----enhances----> [Structured Scoring]
-[LLM-as-Judge Scoring] ----enhances----> [Structured Scoring]
-
-[Task Categories] ----enhances----> [Comparison Table Output]
-
-[Parallel Execution] ----enhances----> [Multi-Model Execution]
-    (conflicts with simple progress display; needs queue-based progress)
-
-[Warm-up / Consistency Runs] ----enhances----> [Structured Scoring]
-    (conflicts with fast single-run; make optional)
+[README] ----requires----> [All features finalized]
+[--help improvements] ----independent----> [Can ship anytime]
+[Task authoring guide] ----requires----> [Judge scoring method finalized]
 ```
 
 ### Dependency Notes
 
-- **Multi-Model Execution requires Configurable Model List:** Cannot run models without knowing which ones to run and their API identifiers.
-- **Comparison Table requires Structured Scoring:** The table is a presentation of scores; scores must exist first.
-- **Historical Run Comparison requires Result Persistence:** Cannot compare runs that were not saved.
-- **LLM-as-Judge requires a judge model config:** The judge model itself must be callable through OpenClaw; adds a dependency on having a strong model available.
-- **Custom Task Authoring enhances Predefined Tasks:** Uses the same task schema; custom tasks are loaded alongside built-in ones.
-- **Parallel Execution conflicts with simple progress display:** Need to show multiple concurrent tasks; progress reporting becomes more complex.
+- **Judge API Call requires Judge Model Config:** The judge model itself must be callable through OpenClaw. If user has not configured a judge, judge scoring is silently skipped (not an error).
+- **Judge Prompt Construction requires Rubric in Task YAML:** No rubric = no judge scoring for that task. This is by design -- opt-in per task.
+- **Dual Score Display requires DB Schema Extension:** Cannot display judge scores that have not been stored. Schema migration must happen before any judge scoring runs.
+- **README requires all features finalized:** Write documentation last. Documenting unfinished features wastes time and produces inaccurate docs.
+- **--help improvements are independent:** Can improve help text at any time. No dependency on judge features.
+- **Judge-only tasks conflict with deterministic scoring:** Tasks with `scoring_method: "llm_judge"` have no deterministic score. Display must handle null deterministic scores gracefully (already does -- shows "--").
 
-## MVP Definition
+## MVP Definition (v1.1 Scope)
 
-### Launch With (v1)
+### Must Ship (v1.1)
 
-Minimum viable product -- what is needed to validate the concept.
+- [x] Judge model configuration in YAML + `--judge` CLI flag -- gate for all judge features
+- [x] Rubric field in task YAML schema -- defines what "good" looks like per task
+- [x] Judge prompt template with chain-of-thought -- the core evaluation prompt
+- [x] Structured JSON output parsing from judge -- reliable score extraction
+- [x] Judge score storage in DB alongside deterministic scores -- separate columns, not overwriting
+- [x] Dual score display in comparison tables -- the visible deliverable
+- [x] Opt-in judge scoring (only tasks with rubrics) -- no wasted API calls
+- [x] README with install, config, usage, task authoring -- the documentation deliverable
+- [x] Improved --help on all commands -- low effort, high impact
 
-- [ ] CLI entry point with `run` command -- basic `benchmark run` that does something
-- [ ] Configurable model list from YAML/JSON config -- specify which OpenClaw models to test
-- [ ] 10-15 predefined benchmark tasks across 4 categories (reasoning, coding, instruction following, general knowledge) -- enough to be useful
-- [ ] Deterministic scoring for objective tasks (exact match, contains) -- simplest scoring that works
-- [ ] ASCII comparison table in terminal -- the core deliverable, models vs tasks
-- [ ] Result persistence to JSON files -- save every run for later review
-- [ ] Basic error handling -- retry failed API calls, skip unavailable models, report partial results
-- [ ] Progress indication -- show what is running so the CLI does not feel frozen
+### Add After v1.1 (v1.2+)
 
-### Add After Validation (v1.x)
-
-Features to add once core is working.
-
-- [ ] LLM-as-judge scoring for open-ended tasks -- once basic scoring works, add AI grading for creative/reasoning tasks
-- [ ] Custom task authoring via YAML -- when predefined tasks are not enough for user's workflow
-- [ ] Task categories with rollup scores -- group tasks and show category summaries
-- [ ] Multiple output formats (JSON, CSV, Markdown) -- when results need to be shared outside terminal
-- [ ] Historical run comparison (`benchmark diff`) -- when user has multiple runs to compare
-- [ ] Parallel model execution -- when sequential runs take too long
+- [ ] Per-criterion rubric decomposition -- richer signal, but significantly more complex
+- [ ] Few-shot calibration examples in rubrics -- improves consistency, adds YAML complexity
+- [ ] Judge-only scoring method (`scoring_method: "llm_judge"`) -- for creative/open-ended tasks with no deterministic answer
+- [ ] Score agreement tracking display -- surface disagreements between deterministic and judge
+- [ ] Task authoring guide (detailed) -- full tutorial with annotated examples for all scoring methods
 
 ### Future Consideration (v2+)
 
-Features to defer until product-market fit is established.
-
-- [ ] Warm-up / consistency runs with statistical reporting -- adds accuracy but multiplies runtime and complexity
-- [ ] Report generation with narrative commentary -- nice polish but not essential
-- [ ] Task difficulty calibration -- auto-adjust task difficulty based on model performance
-- [ ] Plugin system for community tasks -- only if there is a community to serve
+- [ ] Pairwise comparison mode -- only if pointwise proves insufficient
+- [ ] Multi-judge ensemble -- only if single-judge variance is problematic in practice
+- [ ] Per-task judge model override -- different judge for different task types
 
 ## Feature Prioritization Matrix
 
 | Feature | User Value | Implementation Cost | Priority |
 |---------|------------|---------------------|----------|
-| Multi-model execution via OpenClaw | HIGH | MEDIUM | P1 |
-| Predefined task suite (10-15 tasks) | HIGH | MEDIUM | P1 |
-| Deterministic scoring (exact match, contains) | HIGH | LOW | P1 |
-| Comparison table terminal output | HIGH | LOW | P1 |
-| Result persistence (JSON) | HIGH | LOW | P1 |
-| CLI with sensible defaults | HIGH | LOW | P1 |
-| Error handling and retries | HIGH | MEDIUM | P1 |
-| Progress indication | MEDIUM | LOW | P1 |
-| Configurable model list | HIGH | LOW | P1 |
-| Per-task response display | MEDIUM | LOW | P1 |
-| LLM-as-judge scoring | HIGH | HIGH | P2 |
-| Custom task authoring (YAML) | HIGH | MEDIUM | P2 |
-| Task categories with rollups | MEDIUM | LOW | P2 |
-| Multiple output formats | MEDIUM | LOW | P2 |
-| Historical run comparison | MEDIUM | MEDIUM | P2 |
-| Parallel model execution | MEDIUM | MEDIUM | P2 |
-| Warm-up / consistency runs | LOW | MEDIUM | P3 |
-| Report generation | LOW | LOW | P3 |
+| Judge model config (YAML + --judge) | HIGH | LOW | P1 |
+| Rubric field in task YAML | HIGH | LOW | P1 |
+| Judge prompt with chain-of-thought | HIGH | MEDIUM | P1 |
+| Structured JSON output parsing | HIGH | LOW | P1 |
+| Judge score DB storage | HIGH | LOW | P1 |
+| Dual score display | HIGH | MEDIUM | P1 |
+| Opt-in per-task judge scoring | MEDIUM | LOW | P1 |
+| Low temperature judge config | MEDIUM | LOW | P1 |
+| README (install, config, usage) | HIGH | MEDIUM | P1 |
+| --help improvements | MEDIUM | LOW | P1 |
+| Judge-only scoring method | MEDIUM | MEDIUM | P2 |
+| Few-shot examples in rubrics | MEDIUM | MEDIUM | P2 |
+| Per-criterion decomposition | MEDIUM | HIGH | P2 |
+| Score agreement tracking | LOW | LOW | P2 |
+| Task authoring guide | MEDIUM | LOW | P2 |
 
-## Competitor Feature Analysis
+## Rubric Design Guidance
 
-| Feature | promptfoo | lm-eval-harness | llmfit | simple-evals | Our Approach |
-|---------|-----------|-----------------|--------|--------------|--------------|
-| CLI interface | Yes, excellent | Yes, Python-based | Yes | Script-based | Yes, primary interface |
-| YAML config | Yes, core design | Yes, task configs | Yes | No | Yes, for models + custom tasks |
-| Custom tasks | Yes, flexible | Yes, but complex | Yes | No | Yes, simple YAML schema |
-| LLM-as-judge | Yes (llm-rubric, g-eval) | Limited | Unknown | No | Yes, with rubric per task |
-| Deterministic scoring | Yes (contains, regex, JS) | Yes (accuracy, exact match) | Yes | Yes (exact match) | Yes (exact match, contains, regex) |
-| Output formats | HTML, JSON, CSV | JSON, terminal | Terminal | Markdown table | JSON, CSV, Markdown, terminal |
-| Historical comparison | Yes (via UI) | No | No | No (deprecated) | Yes, CLI-native diff command |
-| Parallel execution | Yes | Yes | Unknown | No | Yes, with concurrency limits |
-| Progress display | Yes, live reload | Yes | Unknown | No | Yes, spinner + task counter |
-| Result persistence | Yes, SQLite | Yes, JSON | Unknown | No | Yes, JSON files |
-| Academic benchmarks | No (practical focus) | Yes, 60+ benchmarks | Some | Yes (MMLU, MATH, etc.) | No; practical tasks only |
-| Task categories | Via tags | Yes | Yes | Yes | Yes, with rollup scores |
-| API gateway support | Yes (OpenAI-compatible) | Yes (multiple backends) | Unknown | OpenAI only | OpenClaw only (OpenAI-compatible) |
+### Recommended Rubric Structure
 
-**Key insight:** promptfoo is the closest competitor in spirit (CLI-first, practical eval, YAML config), but it is a general-purpose eval tool. Our tool is purpose-built for the specific use case of comparing models through OpenClaw to pick a replacement. This narrower scope means we can be simpler and more opinionated.
+Based on research (Monte Carlo Data, Evidently AI, promptfoo), rubrics should:
 
-## Recommended Task Categories and Examples
+1. **Use behavioral anchors** -- describe what each score level looks like concretely
+2. **Specify a 1-5 integer scale** -- LLMs are more consistent with integers than floats
+3. **Include the task context** -- the judge needs the original prompt to evaluate relevance
+4. **Request reasoning before score** -- chain-of-thought improves evaluation quality (G-Eval pattern)
 
-Based on research into what practical LLM benchmarks test, here are the recommended categories for the predefined task suite:
+### Recommended Judge Prompt Template
 
-| Category | Task Count | Example Tasks | Scoring Method |
-|----------|------------|---------------|----------------|
-| Reasoning | 3-4 | Multi-step logic puzzle, causal reasoning, analogical reasoning | Deterministic (known answer) + LLM-judge for explanation quality |
-| Coding | 3-4 | Write a function, debug code, explain code, refactor | Deterministic (output match) or regex (code structure) |
-| Instruction Following | 2-3 | Follow format constraints ("respond in exactly 3 bullet points"), multi-constraint ("write 200+ words, include a list, end with a question") | Deterministic (verifiable constraints: word count, format) |
-| General Knowledge | 2-3 | Factual QA, current events reasoning, domain knowledge | Deterministic (exact/contains match) |
-| Creative Writing | 1-2 | Story continuation, persuasive writing | LLM-as-judge only (no deterministic answer) |
+```
+You are an expert evaluator. Score the following LLM response based on the rubric provided.
 
-**Total: 12-16 tasks** covering the practical capabilities most relevant to choosing a daily-driver LLM.
+## Task
+The model was asked: {task_prompt}
 
-## Scoring Method Summary
+## Response
+{model_response}
 
-| Method | When to Use | Complexity | Reliability |
-|--------|-------------|------------|-------------|
-| Exact match | Math, factual QA with single correct answer | LOW | HIGH |
-| Contains check | Tasks where answer must include specific content | LOW | HIGH |
-| Regex match | Code output, structured format verification | LOW | MEDIUM (regex can be brittle) |
-| Constraint verification | Instruction following (word count, format rules) | MEDIUM | HIGH |
-| LLM-as-judge (rubric) | Creative, reasoning explanation, open-ended tasks | HIGH | MEDIUM (80% human agreement per research) |
+## Rubric
+{task_rubric}
 
-**Recommendation:** Start with deterministic scoring only in v1. Add LLM-as-judge in v1.x once the pipeline is solid. This avoids the chicken-and-egg problem of needing a reliable judge model before you have even selected your models.
+## Scoring Scale
+5 = Excellent: Fully meets all criteria with no issues
+4 = Good: Meets criteria with minor issues
+3 = Acceptable: Partially meets criteria, some notable gaps
+2 = Poor: Barely addresses criteria, significant issues
+1 = Failing: Does not meet criteria
+
+## Instructions
+1. Analyze the response against each rubric criterion
+2. Explain your reasoning step by step
+3. Assign a single integer score from 1-5
+
+Respond in JSON format:
+{"reasoning": "your step-by-step analysis", "score": <integer 1-5>}
+```
+
+### Example Rubric in Task YAML
+
+```yaml
+name: code-explanation
+category: coding
+prompt: "Explain what this code does in one sentence: arr.reduce((a, b) => a + b, 0)"
+scoring_method: contains
+expected_output: "sum"
+judge_rubric: |
+  Evaluate whether the explanation:
+  - Correctly identifies the operation (summing/adding array elements)
+  - Is concise (one sentence as requested)
+  - Uses clear, non-jargon language appropriate for the question
+  - Mentions the initial value of 0 (bonus, not required)
+```
+
+### Key Implementation Decisions
+
+| Decision | Recommendation | Rationale |
+|----------|---------------|-----------|
+| Score scale | 1-5 integers | Matches research consensus. Map to existing 0-5 by storing as-is (1-5 range within the 0-5 column). A judge score of 0 means "not judged." |
+| Judge temperature | 0 (configurable) | Reproducibility. Low temperature = consistent scores for same input. |
+| Output format | JSON with `{reasoning, score}` | Minimal structured output. Easy to parse, easy to store in `judgeDetails`. |
+| Rubric location | Inline in task YAML as `judge_rubric` string | Keeps rubric co-located with the task. No separate rubric files to manage. |
+| Judge failure handling | Store null judge score, log warning, continue | Judge failures should not block the benchmark run. Deterministic scores still apply. |
+| Self-evaluation guard | Warn (not error) when judge model equals candidate model | User might only have one model available. Warn about self-preference bias but allow it. |
+
+## Documentation Scope
+
+### README Structure (Recommended)
+
+Based on CLI documentation best practices:
+
+1. **One-line description** -- what this tool does
+2. **Quick Start** -- 4 commands: install, configure, run, view results (copy-paste ready)
+3. **Installation** -- prerequisites (Node.js 20+), npm install steps
+4. **Configuration** -- annotated `llm-bench.yaml` example with all options
+5. **Usage** -- each command with flags and examples
+6. **Task Format** -- YAML schema for custom tasks, one example per scoring method
+7. **Judge Configuration** -- how to enable LLM-as-judge, what the rubric format looks like
+8. **Scoring Methods** -- table of all methods with when to use each
+9. **Examples** -- real terminal output screenshots or code blocks showing comparison tables
+
+### --help Improvements Needed
+
+| Command | Current State | Needed |
+|---------|---------------|--------|
+| `llm-bench` (root) | Basic program description | Add version, link to README |
+| `llm-bench run` | Has -m, -t, -c flags | Add --judge flag, add usage examples via `.addHelpText()` |
+| `llm-bench models` | Minimal | Add example output description |
+| `llm-bench tasks` | Minimal | Add example output description |
+| `llm-bench results` | Has subcommands | Add examples for list and detail views |
 
 ## Sources
 
-- [promptfoo documentation and CLI](https://www.promptfoo.dev/docs/intro/)
-- [EleutherAI lm-evaluation-harness](https://github.com/EleutherAI/lm-evaluation-harness)
-- [OpenAI simple-evals](https://github.com/openai/simple-evals)
-- [llmfit CLI tool](https://www.everydev.ai/tools/llmfit)
-- [LLM evaluation metrics and approaches (Sebastian Raschka)](https://magazine.sebastianraschka.com/p/llm-evaluation-4-approaches)
-- [LLM-as-a-Judge best practices (Monte Carlo Data)](https://www.montecarlodata.com/blog-llm-as-judge/)
-- [LLM-as-a-Judge guide (Evidently AI)](https://www.evidentlyai.com/llm-guide/llm-as-a-judge)
-- [LiveBench benchmark categories](https://livebench.ai/)
-- [30 LLM evaluation benchmarks (Evidently AI)](https://www.evidentlyai.com/llm-guide/llm-benchmarks)
-- [LLM Benchmark Rankings 2026](https://ianlpaterson.com/blog/llm-benchmark-2026-38-actual-tasks-15-models-for-2-29/)
-- [promptfoo LLM rubric configuration](https://www.promptfoo.dev/docs/configuration/expected-outputs/model-graded/llm-rubric/)
+- [Monte Carlo Data: LLM-As-Judge 7 Best Practices & Templates](https://www.montecarlodata.com/blog-llm-as-judge/)
+- [Confident AI: LLM-as-a-Judge Complete Guide](https://www.confident-ai.com/blog/why-llm-as-a-judge-is-the-best-llm-evaluation-method)
+- [Evidently AI: LLM-as-a-Judge Complete Guide](https://www.evidentlyai.com/llm-guide/llm-as-a-judge)
+- [Towards Data Science: LLM-as-a-Judge Practical Guide](https://towardsdatascience.com/llm-as-a-judge-a-practical-guide/)
+- [Promptfoo LLM Rubric Documentation](https://www.promptfoo.dev/docs/configuration/expected-outputs/model-graded/llm-rubric/)
+- [Langfuse: LLM-as-a-Judge Evaluation Methods](https://langfuse.com/docs/evaluation/evaluation-methods/llm-as-a-judge)
+- [Position Bias Swapping Technique (Chauzov 2025)](https://avchauzov.github.io/blog/2025/llm-judge-position-bias-swapping/)
+- [Sebastian Sigl: 5 Biases in LLM Evaluations](https://www.sebastiansigl.com/blog/llm-judge-biases-and-how-to-fix-them)
+- [Tilburg Science Hub: README Best Practices](https://www.tilburgsciencehub.com/topics/collaborate-share/share-your-work/content-creation/readme-best-practices/)
+- [Autorubric: Unified Framework for Rubric-Based LLM Evaluation](https://arxiv.org/html/2603.00077v1)
 
 ---
-*Feature research for: LLM Benchmarking CLI Tool*
+*Feature research for: LLM-as-Judge & Documentation (v1.1 milestone)*
 *Researched: 2026-04-05*

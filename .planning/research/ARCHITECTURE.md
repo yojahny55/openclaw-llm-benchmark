@@ -1,437 +1,587 @@
-# Architecture Research
+# Architecture: LLM-as-Judge Integration
 
-**Domain:** LLM Benchmarking CLI Tool
+**Domain:** LLM benchmark CLI -- dual scoring (deterministic + LLM judge)
 **Researched:** 2026-04-05
-**Confidence:** HIGH
+**Confidence:** HIGH (existing codebase fully inspected, LLM-as-judge patterns well-documented)
 
-## Standard Architecture
+## Recommended Architecture
+
+LLM-as-judge scoring integrates as a **parallel scoring layer** alongside the existing deterministic scoring engine. The judge runs after deterministic scoring completes for each task/model pair, reusing the same `OpenClawProvider` to call a configurable judge model. Results are stored in new DB columns on the existing `results` table and displayed as side-by-side columns in comparison tables.
+
+**Key principle:** The deterministic score remains the primary score. The LLM judge score is supplementary. A run with judge failures still produces valid deterministic results.
 
 ### System Overview
 
 ```
-+---------------------------------------------------------------+
-|                         CLI Layer                              |
-|  +------------+  +--------------+  +------------------------+ |
-|  | Arg Parser |  | Config Loader|  | Interactive Model      | |
-|  |            |  | (YAML/JSON)  |  | Selector               | |
-|  +-----+------+  +------+-------+  +-----------+------------+ |
-|        |                |                       |              |
-+--------+----------------+-----------------------+--------------+
-         |                |                       |
-+--------v----------------v-----------------------v--------------+
-|                     Orchestrator                               |
-|                                                                |
-|  Resolves which tasks to run, which models to target,          |
-|  coordinates execution order, manages concurrency              |
-+--------+------------------------------------------------------+
-         |
-+--------v------------------------------------------------------+
-|                     Task Registry                              |
-|                                                                |
-|  +----------+  +----------+  +----------+  +----------+       |
-|  | Reasoning|  | Coding   |  | Creative |  | Instruct |       |
-|  | Tasks    |  | Tasks    |  | Tasks    |  | Follow   |       |
-|  +----------+  +----------+  +----------+  +----------+       |
-|                                                                |
-|  Each task: prompt template + evaluation criteria + metadata   |
-+--------+------------------------------------------------------+
-         |
-+--------v------------------------------------------------------+
-|                     Provider Adapter                           |
-|                                                                |
-|  +----------------------------------------------------------+ |
-|  |  OpenClaw API Client (unified gateway to all models)     | |
-|  +----------------------------------------------------------+ |
-|                                                                |
-+--------+------------------------------------------------------+
-         |
-+--------v------------------------------------------------------+
-|                     Evaluator Pipeline                         |
-|                                                                |
-|  +----------------+  +-----------------+  +----------------+  |
-|  | Deterministic  |  | LLM-as-Judge   |  | Composite      |  |
-|  | (exact, regex, |  | (rubric-based  |  | (weighted      |  |
-|  |  contains)     |  |  scoring)      |  |  combination)  |  |
-|  +----------------+  +-----------------+  +----------------+  |
-|                                                                |
-+--------+------------------------------------------------------+
-         |
-+--------v------------------------------------------------------+
-|                     Result Store                               |
-|                                                                |
-|  +------------------+  +------------------+                    |
-|  | Run Results      |  | Historical Data  |                   |
-|  | (JSON files)     |  | (comparison DB)  |                   |
-|  +------------------+  +------------------+                    |
-|                                                                |
-+--------+------------------------------------------------------+
-         |
-+--------v------------------------------------------------------+
-|                     Reporter                                   |
-|                                                                |
-|  +----------------+  +----------------+  +----------------+   |
-|  | Terminal Table |  | JSON Export    |  | Markdown       |   |
-|  | (live output)  |  | (machine use) |  | Report         |   |
-|  +----------------+  +----------------+  +----------------+   |
-+---------------------------------------------------------------+
+Task YAML            Config (judge.model)     --judge CLI flag
+   |                        |                       |
+   v                        v                       v
+Run Orchestrator --------> JudgeConfig resolution
+   |                              |
+   v                              v
+scoreResponse()          judgeResponse()
+(deterministic,           (NEW: async,
+ synchronous)              LLM API call)
+   |                              |
+   v                              v
+ScoringResult              JudgeResult
+   |                              |
+   +----------+-------------------+
+              |
+              v
+   DB insert (results row with both scores)
+              |
+              v
+   Formatter (dual-column tables)
 ```
 
-### Component Responsibilities
+### Component Inventory
 
-| Component | Responsibility | Typical Implementation |
-|-----------|----------------|------------------------|
-| **CLI Layer** | Parse arguments, load config files, validate inputs, select models | Commander.js or yargs; YAML/JSON config parser |
-| **Orchestrator** | Coordinate task execution across models, manage concurrency, handle retries, track progress | Custom async runner with concurrency limits |
-| **Task Registry** | Store and discover benchmark tasks, each with prompt template + eval criteria | Directory of YAML/JSON task definitions loaded at startup |
-| **Provider Adapter** | Translate task prompts into API calls, normalize responses across models | Single OpenClaw HTTP client with model-switching headers |
-| **Evaluator Pipeline** | Score model outputs against task criteria using deterministic or LLM-based methods | Strategy pattern: each evaluator type implements a `score()` interface |
-| **Result Store** | Persist raw outputs and computed scores for later comparison | JSON files on disk, one per benchmark run |
-| **Reporter** | Format results for human consumption (terminal tables, markdown, JSON export) | Template-based formatters with pluggable output targets |
+| Component | Responsibility | Status | Communicates With |
+|-----------|---------------|--------|-------------------|
+| `src/config/schema.ts` | Config schema with `judge` section | MODIFY | Config loader |
+| `src/tasks/schema.ts` | Task schema with optional `judge_rubric` | MODIFY | Task loader, judge engine |
+| `src/scoring/engine.ts` | Deterministic scoring dispatch | NO CHANGE | Run command |
+| `src/scoring/judge.ts` | LLM judge scoring engine | **NEW** | OpenClawProvider, run command |
+| `src/scoring/judge-prompt.ts` | Judge prompt builder from rubric + response | **NEW** | Judge engine |
+| `src/scoring/types.ts` | `ScoringResult` + `JudgeResult` types | MODIFY | All scoring consumers |
+| `src/db/schema.ts` | DB schema with judge columns | MODIFY | All DB consumers |
+| `src/cli/commands/run.ts` | Orchestration with judge phase | MODIFY | Judge engine, provider, DB |
+| `src/results/formatter.ts` | Dual-score comparison tables | MODIFY | Run command, results command |
+| `src/results/types.ts` | `RunSnapshot` with judge data | MODIFY | Repository, formatter |
+| `src/results/repository.ts` | Snapshot builder with judge data | MODIFY | Run command |
+| `src/providers/openclaw.ts` | LLM API calls (reused for judge) | NO CHANGE | Judge engine, run command |
 
-## Recommended Project Structure
+## New Components
 
-```
-src/
-  cli/                    # CLI entry point and argument parsing
-    index.ts              # Main entry, command definitions
-    config.ts             # Config file loading and validation
-  core/                   # Orchestration and pipeline
-    orchestrator.ts       # Runs tasks across models, manages concurrency
-    runner.ts             # Executes a single task against a single model
-    types.ts              # Shared type definitions
-  tasks/                  # Task registry and definitions
-    registry.ts           # Discovers and loads task definitions
-    types.ts              # Task interface definitions
-  providers/              # API provider adapters
-    openclaw.ts           # OpenClaw API client
-    types.ts              # Provider interface (for future extensibility)
-  evaluators/             # Scoring and evaluation logic
-    deterministic.ts      # Exact match, contains, regex evaluators
-    llm-judge.ts          # LLM-as-judge evaluator
-    composite.ts          # Weighted combination of evaluators
-    types.ts              # Evaluator interface
-  store/                  # Result persistence
-    writer.ts             # Write run results to disk
-    reader.ts             # Load historical results for comparison
-    types.ts              # Result data structures
-  reporters/              # Output formatters
-    terminal.ts           # CLI table output (e.g., cli-table3)
-    json.ts               # Machine-readable JSON export
-    markdown.ts           # Human-readable markdown report
-    types.ts              # Reporter interface
-  utils/                  # Shared utilities
-    logger.ts             # Structured logging
-    timer.ts              # Response time tracking
-    retry.ts              # Retry with backoff for API calls
-tasks/                    # Task definition files (YAML)
-  reasoning/
-    logic-puzzle.yaml
-    math-word-problem.yaml
-  coding/
-    function-generation.yaml
-    bug-fix.yaml
-  creative/
-    story-writing.yaml
-  instruction-following/
-    format-compliance.yaml
-    constraint-adherence.yaml
-results/                  # Output directory for benchmark runs
-  .gitkeep
-```
+### NEW: `src/scoring/judge.ts` -- Judge Engine
 
-### Structure Rationale
+The core new component. Handles the LLM call, response parsing, and error handling.
 
-- **`src/cli/`:** Thin layer that parses args and delegates to orchestrator. Keeps CLI concerns separate from core logic so the pipeline is testable without CLI.
-- **`src/core/`:** The brain. Orchestrator owns the "run all tasks against all models" loop. Runner owns "run one task against one model." This separation makes concurrency control straightforward.
-- **`src/tasks/`:** Registry pattern modeled after EleutherAI's lm-evaluation-harness. Task definitions live as YAML files outside of source code so users can add tasks without touching TypeScript.
-- **`src/providers/`:** Even though OpenClaw is the only provider today, abstracting behind an interface costs almost nothing and allows direct-API fallback later.
-- **`src/evaluators/`:** Strategy pattern. Each evaluator implements a common `score(taskDef, modelOutput) => Score` interface. Critical to get this interface right early because every task references an evaluator.
-- **`src/store/`:** Simple JSON-file storage. No database. Each run produces a timestamped JSON file. Comparison reads multiple run files.
-- **`src/reporters/`:** Formatters are the last step. Separate from store because reporting transforms stored data; it does not own it.
-- **`tasks/`:** YAML files at project root (not in `src/`). This is the pattern used by promptfoo and lm-evaluation-harness. Users edit task definitions without touching application code.
-
-## Architectural Patterns
-
-### Pattern 1: YAML-Driven Task Definitions
-
-**What:** Tasks are defined declaratively in YAML files, not in application code. Each file specifies the prompt template, evaluation criteria, expected behavior, and metadata.
-**When to use:** Always for this project. This is the dominant pattern across all major evaluation frameworks (lm-evaluation-harness, promptfoo, deepeval).
-**Trade-offs:** Slight startup cost to build a YAML loader and validator, but massive usability gain. Users can add benchmark tasks without writing code.
-
-**Example:**
-```yaml
-# tasks/reasoning/logic-puzzle.yaml
-name: logic-puzzle
-category: reasoning
-description: Tests logical deduction ability
-
-prompt: |
-  Three friends - Alice, Bob, and Carol - each have a different pet.
-  Alice does not have a cat. Bob does not have a dog.
-  Carol has a bird. Who has the cat?
-
-evaluation:
-  type: deterministic
-  method: contains
-  expected: "Bob"
-  case_sensitive: false
-
-metadata:
-  difficulty: easy
-  tokens_expected: 50-200
-```
-
-### Pattern 2: Provider Adapter with Unified Interface
-
-**What:** A single interface abstracts all model interactions. OpenClaw already provides a unified gateway, so the adapter is thin -- but the interface boundary still matters for testability and future flexibility.
-**When to use:** From day one. Even with a single provider, the interface lets you mock API calls in tests.
-**Trade-offs:** Minimal overhead. The interface is ~5 methods. Worth it for testability alone.
-
-**Example:**
 ```typescript
-interface LLMProvider {
-  complete(request: CompletionRequest): Promise<CompletionResponse>;
-  listModels(): Promise<Model[]>;
-  healthCheck(): Promise<boolean>;
+import type { Task } from '../tasks/schema.js';
+import type { LLMProvider } from '../providers/types.js';
+import type { JudgeResult, JudgeConfig } from './types.js';
+import { buildJudgePrompt } from './judge-prompt.js';
+
+export async function judgeResponse(
+  task: Task,
+  response: string,
+  provider: LLMProvider,
+  config: JudgeConfig,
+): Promise<JudgeResult> {
+  const messages = buildJudgePrompt(task, response);
+
+  const completion = await provider.complete({
+    model: config.model,
+    messages,
+    temperature: 0,          // Deterministic judging
+    maxTokens: config.maxTokens ?? 512,
+  });
+
+  return parseJudgeResponse(completion.content);
 }
 
-interface CompletionRequest {
-  model: string;
-  prompt: string;
-  maxTokens?: number;
-  temperature?: number;
-}
-
-interface CompletionResponse {
-  content: string;
-  model: string;
-  usage: { promptTokens: number; completionTokens: number };
-  latencyMs: number;
-}
-```
-
-### Pattern 3: Evaluator Strategy Pattern
-
-**What:** Each evaluation method implements a common interface. Tasks reference evaluators by type name. The pipeline resolves the correct evaluator at runtime.
-**When to use:** As soon as you have more than one way to score outputs (which is immediately -- some tasks have exact answers, others need subjective judgment).
-**Trade-offs:** Adds one level of indirection, but prevents a monolithic scoring function that branches on task type.
-
-**Example:**
-```typescript
-interface Evaluator {
-  type: string;
-  score(task: TaskDefinition, output: string): Promise<EvalResult>;
-}
-
-interface EvalResult {
-  score: number;        // 0.0 to 1.0
-  pass: boolean;        // score >= task threshold
-  reasoning?: string;   // explanation (from LLM judge or rule)
-  metadata?: Record<string, unknown>;
-}
-
-// Deterministic evaluator
-class ContainsEvaluator implements Evaluator {
-  type = 'contains';
-  async score(task: TaskDefinition, output: string): Promise<EvalResult> {
-    const found = output.toLowerCase().includes(task.evaluation.expected.toLowerCase());
-    return { score: found ? 1.0 : 0.0, pass: found };
+function parseJudgeResponse(raw: string): JudgeResult {
+  // Extract JSON from response (handle markdown code fences)
+  const jsonMatch = raw.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) {
+    return { score: null, reasoning: 'Failed to parse judge response as JSON', raw };
   }
+
+  const parsed = JudgeResponseSchema.safeParse(JSON.parse(jsonMatch[0]));
+  if (!parsed.success) {
+    return { score: null, reasoning: `Invalid judge response: ${parsed.error.message}`, raw };
+  }
+
+  return { score: parsed.data.score, reasoning: parsed.data.reasoning, raw };
 }
 ```
 
-### Pattern 4: Run-Based Result Storage
+**Design decisions:**
+- Temperature 0 for reproducibility.
+- Extract JSON via regex rather than relying on structured output mode (not all OpenClaw models support it).
+- Return `score: null` on parse failure rather than throwing -- judge failures must not crash runs.
+- Wrap in the same `withRetry` used for model calls (caller's responsibility in run.ts).
 
-**What:** Each benchmark execution produces a self-contained "run" file with all inputs, outputs, scores, and metadata. Comparison is done by loading multiple run files.
-**When to use:** Always. This is how lm-evaluation-harness and promptfoo both handle persistence. It provides natural versioning and reproducibility.
-**Trade-offs:** Disk usage grows linearly with runs, but benchmark data is tiny (KB per run). No database dependency.
+### NEW: `src/scoring/judge-prompt.ts` -- Prompt Builder
 
-**Example:**
+Constructs the judge evaluation prompt from task metadata and model response.
+
 ```typescript
-interface BenchmarkRun {
-  id: string;                    // UUID or timestamp
-  timestamp: string;             // ISO 8601
-  config: RunConfig;             // Which models, which tasks, parameters
-  results: TaskResult[];         // Per-task, per-model results
-  summary: RunSummary;           // Aggregated scores per model
-}
+const JUDGE_SYSTEM_PROMPT = `You are an impartial judge evaluating an AI model's response to a task.
+Score the response on a 1-5 integer scale:
+  5 = Excellent, fully correct and complete
+  4 = Good, mostly correct with minor issues
+  3 = Acceptable, partially correct
+  2 = Poor, significant issues
+  1 = Failed, fundamentally wrong or irrelevant
 
-interface TaskResult {
-  taskName: string;
-  category: string;
-  model: string;
-  prompt: string;
-  output: string;
+Return ONLY a JSON object: { "score": <1-5>, "reasoning": "<explanation>" }`;
+
+const DEFAULT_RUBRICS: Record<string, string> = {
+  reasoning: 'Evaluate logical correctness, clarity of reasoning steps, and final answer accuracy.',
+  coding: 'Evaluate code correctness, completeness, and adherence to the task requirements.',
+  instruction_following: 'Evaluate strict adherence to all stated constraints and formatting requirements.',
+  general_knowledge: 'Evaluate factual accuracy, completeness, and relevance of the answer.',
+};
+
+export function buildJudgePrompt(
+  task: Task,
+  response: string,
+): Array<{ role: 'system' | 'user'; content: string }> {
+  const rubric = task.judge_rubric ?? DEFAULT_RUBRICS[task.category] ?? DEFAULT_RUBRICS.reasoning;
+
+  return [
+    { role: 'system', content: JUDGE_SYSTEM_PROMPT },
+    {
+      role: 'user',
+      content: `## Task\n${task.prompt}\n\n## Model Response\n${response}\n\n## Evaluation Criteria\n${rubric}`,
+    },
+  ];
+}
+```
+
+**Where judge prompts live (three tiers):**
+
+1. **System prompt** -- Hardcoded in `judge-prompt.ts`. Defines the judge role, the 1-5 scoring scale, and JSON output format. Same for all tasks.
+2. **Default rubrics by category** -- Hardcoded in `judge-prompt.ts` as `DEFAULT_RUBRICS` map. Four entries (reasoning, coding, instruction_following, general_knowledge). Used when a task has no custom rubric.
+3. **Per-task custom rubric** -- Optional `judge_rubric` field in task YAML. Overrides the category default when present. Only needed for tasks with unusual evaluation criteria.
+
+## Modified Components
+
+### MODIFY: `src/scoring/types.ts` -- Type Extensions
+
+```typescript
+// Existing -- NO CHANGE
+export interface ScoringResult {
   score: number;
   pass: boolean;
-  latencyMs: number;
-  tokenUsage: { prompt: number; completion: number };
+  method: string;
+  details: ScoringDetails;
+}
+
+export interface ScoringDetails {
+  expected: string;
+  actual: string;
+  matchInfo: string;
+}
+
+// NEW types
+export interface JudgeResult {
+  score: number | null;   // 1-5 integer, null on parse failure
+  reasoning: string;       // LLM's explanation of the score
+  raw: string;             // Raw judge response for debugging
+}
+
+export interface JudgeConfig {
+  model: string;           // Judge model ID (e.g., "gpt-4o")
+  maxTokens?: number;      // Max tokens for judge response (default 512)
 }
 ```
 
-## Data Flow
+### MODIFY: `src/config/schema.ts` -- Judge Configuration
 
-### Primary Benchmark Flow
+Add optional `judge` section:
 
-```
-User invokes CLI
-    |
-    v
-CLI parses args + loads config
-    |
-    v
-Orchestrator resolves:
-  - Which models? (from args/config or interactive selection)
-  - Which tasks? (all, by category, or specific names)
-    |
-    v
-For each (model, task) pair:
-    |
-    +---> Task Registry loads YAML definition
-    |         |
-    |         v
-    |     Provider Adapter sends prompt to OpenClaw API
-    |         |
-    |         v
-    |     Raw response received (content + latency + token counts)
-    |         |
-    |         v
-    |     Evaluator Pipeline scores the output
-    |         |
-    |         v
-    |     TaskResult record created
-    |
-    v
-All TaskResults collected into BenchmarkRun
-    |
-    v
-Result Store writes run to disk (JSON)
-    |
-    v
-Reporter formats and displays:
-  - Per-model score tables
-  - Category breakdowns
-  - Side-by-side comparisons
-  - Optional file export (JSON/Markdown)
+```typescript
+export const ConfigSchema = z.object({
+  models: z.array(ModelSchema).min(1),
+  openclaw: z.object({
+    base_url: z.string().url(),
+    api_key: z.string().optional(),
+  }),
+  defaults: z.object({
+    temperature: z.number().min(0).max(2).default(0),
+    max_tokens: z.number().positive().default(2048),
+  }).default({ temperature: 0, max_tokens: 2048 }),
+  // NEW
+  judge: z.object({
+    model: z.string().min(1),
+    max_tokens: z.number().positive().default(512),
+  }).optional(),
+});
 ```
 
-### Comparison Flow (Review Historical Results)
+Config YAML example:
+
+```yaml
+models:
+  - name: GPT-4o
+    id: gpt-4o
+  - name: Qwen-72B
+    id: qwen-72b-chat
+
+openclaw:
+  base_url: http://localhost:8080/v1
+
+judge:
+  model: gpt-4o
+  max_tokens: 512
+```
+
+The `--judge <model>` CLI flag overrides `judge.model` from config. If neither config nor flag provides a judge model, judge scoring is skipped entirely (fully backward compatible).
+
+### MODIFY: `src/tasks/schema.ts` -- Optional Rubric Field
+
+Add `judge_rubric` to `BaseTaskSchema`:
+
+```typescript
+const BaseTaskSchema = z.object({
+  name: z.string().min(1),
+  category: z.enum(['reasoning', 'coding', 'instruction_following', 'general_knowledge']),
+  prompt: z.string().min(1),
+  system_prompt: z.string().optional(),
+  judge_rubric: z.string().optional(),  // NEW
+});
+```
+
+On the base schema (not per scoring method) because any task can have a judge rubric regardless of its deterministic scoring method. The discriminated union structure is unchanged.
+
+Example task YAML with custom rubric:
+
+```yaml
+name: fizzbuzz
+category: coding
+prompt: "Write a FizzBuzz solution in Python for 1-100."
+scoring_method: constraint_check
+constraints:
+  - type: contains_text
+    value: "def fizzbuzz"
+judge_rubric: |
+  Evaluate the code on:
+  1. Correctness: Does it produce correct FizzBuzz output for 1-100?
+  2. Code quality: Is it clean, idiomatic Python?
+  3. Completeness: Does it handle all cases?
+  Score 5 = excellent on all criteria, 1 = fundamentally broken.
+```
+
+### MODIFY: `src/db/schema.ts` -- Judge Columns
+
+Add three nullable columns to `results` and one to `runs`:
+
+```typescript
+export const runs = sqliteTable('runs', {
+  id: text('id').primaryKey(),
+  startedAt: text('started_at').notNull(),
+  completedAt: text('completed_at'),
+  config: text('config').notNull(),
+  status: text('status').notNull(),
+  judgeModel: text('judge_model'),  // NEW: null if no judge used
+});
+
+export const results = sqliteTable('results', {
+  // ... all existing columns unchanged ...
+  // NEW columns (all nullable for backward compatibility)
+  judgeScore: real('judge_score'),           // 1-5 or null
+  judgeModel: text('judge_model'),           // Which model judged this result
+  judgeDetails: text('judge_details'),       // JSON: { reasoning, raw }
+});
+```
+
+**Migration strategy:** Use `drizzle-kit` to generate an ALTER TABLE migration adding nullable columns. Existing rows get NULL for all judge columns, which is correct (they were scored without a judge). No data migration needed.
+
+### MODIFY: `src/types/index.ts` -- TaskResult Extension
+
+```typescript
+export interface TaskResult {
+  // ... all existing fields unchanged ...
+  judgeScore: number | null;      // NEW
+  judgeModel?: string;            // NEW
+  judgeDetails?: string;          // NEW: JSON string of { reasoning, raw }
+}
+```
+
+### MODIFY: `src/cli/commands/run.ts` -- Orchestration
+
+Three changes:
+
+**1. New `--judge` option:**
+
+```typescript
+.option('-j, --judge <model>', 'Judge model for LLM-based scoring')
+```
+
+**2. Judge config resolution (after config load):**
+
+```typescript
+let judgeConfig: JudgeConfig | null = null;
+if (options.judge) {
+  judgeConfig = { model: options.judge, maxTokens: 512 };
+} else if (config.judge) {
+  judgeConfig = { model: config.judge.model, maxTokens: config.judge.max_tokens ?? 512 };
+}
+
+// Warn if judge model is same as an evaluated model
+if (judgeConfig && modelsToRun.some(m => m.id === judgeConfig!.model)) {
+  console.log(chalk.yellow('Warning:'), 'Judge model is also being evaluated. Self-evaluation bias may affect results.');
+}
+```
+
+**3. Judge call inside the task loop (after deterministic scoring on current line ~129):**
+
+```typescript
+const scoringResult: ScoringResult = scoreResponse(task, response.content);
+
+// NEW: Judge scoring
+let judgeResult: JudgeResult | null = null;
+if (judgeConfig) {
+  try {
+    judgeResult = await withRetry(
+      () => judgeResponse(task, response.content, provider, judgeConfig!),
+      { maxAttempts: 2, baseDelayMs: 1000 }
+    );
+  } catch (error) {
+    // Judge failure is non-fatal
+    console.log(chalk.dim(`    Judge error: ${error instanceof Error ? error.message : 'unknown'}`));
+  }
+}
+
+// DB insert includes judge data
+db.insert(results).values({
+  // ... existing fields ...
+  judgeScore: judgeResult?.score ?? null,
+  judgeModel: judgeConfig?.model ?? null,
+  judgeDetails: judgeResult ? JSON.stringify({
+    reasoning: judgeResult.reasoning,
+    raw: judgeResult.raw,
+  }) : null,
+}).run();
+
+// Progress display with dual scoring
+const scoreColor = scoringResult.pass ? chalk.green : chalk.red;
+const passLabel = scoringResult.pass ? 'PASS' : 'FAIL';
+let judgeSuffix = '';
+if (judgeResult?.score !== null && judgeResult?.score !== undefined) {
+  judgeSuffix = ` | ${chalk.cyan(`Judge: ${judgeResult.score}/5`)}`;
+}
+console.log(` ${scoreColor(`${scoringResult.score}/5`)} ${scoreColor(passLabel)} (${scoringResult.method})${judgeSuffix}`);
+```
+
+### MODIFY: `src/results/formatter.ts` -- Dual-Column Tables
+
+The comparison table renders differently based on whether judge data exists.
+
+**Without judge (backward compatible -- no visual change):**
+```
+| Task          | gpt-4o | qwen-72b |
+|---------------|--------|----------|
+| fizzbuzz      | 4/5    | 3/5      |
+| Overall       | 4.2/5  | 3.8/5   |
+```
+
+**With judge (dual sub-columns per model):**
+```
+| Task          |    gpt-4o     |   qwen-72b    |
+|               | Det  | Judge  | Det  | Judge  |
+|---------------|------|--------|------|--------|
+| fizzbuzz      | 4/5  | 5/5    | 3/5  | 4/5    |
+| Overall       | 4.2  | 4.5    | 3.8  | 4.1    |
+```
+
+Implementation: `buildComparisonTable` and `buildCategorySummary` accept an optional `judgeResults` map parameter. When present, they use `cli-table3` `colSpan` for the model header spanning two sub-columns.
+
+```typescript
+export function buildComparisonTable(
+  models: string[],
+  taskResults: Map<string, Map<string, number | null>>,
+  judgeResults?: Map<string, Map<string, number | null>>,  // NEW optional param
+): string {
+  const hasJudge = judgeResults && judgeResults.size > 0;
+
+  if (!hasJudge) {
+    // Existing single-column rendering -- NO CHANGE to current behavior
+    // ...
+  }
+
+  // Dual-column rendering when judge data exists
+  // Header row 1: model names with colSpan: 2
+  // Header row 2: "Det" | "Judge" sub-headers
+  // Data rows: formatScore(det) | formatScore(judge) per model
+}
+```
+
+### MODIFY: `src/results/types.ts` -- Snapshot Extension
+
+```typescript
+export interface RunSnapshot {
+  // ... existing fields unchanged ...
+  results: Array<{
+    // ... existing fields unchanged ...
+    judgeScore: number | null;                       // NEW
+    judgeModel: string | null;                       // NEW
+    judgeDetails: Record<string, unknown> | null;    // NEW
+  }>;
+  summary: {
+    perModel: Record<string, {
+      meanScore: number;
+      meanJudgeScore: number | null;                 // NEW
+      tasksCompleted: number;
+      tasksFailed: number;
+    }>;
+    perCategory: Record<string, Record<string, number | null>>;
+    perCategoryJudge: Record<string, Record<string, number | null>>;  // NEW
+  };
+}
+```
+
+### MODIFY: `src/results/repository.ts` -- Snapshot Builder
+
+`buildRunSnapshot` must include judge data in the snapshot. Changes are straightforward: read `judgeScore`, `judgeModel`, `judgeDetails` from result rows and include in snapshot results array. Compute `meanJudgeScore` in `perModel` summary. Compute `perCategoryJudge` rollups.
+
+## Patterns to Follow
+
+### Pattern 1: Non-Fatal Judge Failures
+
+**What:** Judge scoring failures (API errors, parse failures, timeout) never prevent deterministic scoring or crash the run.
+
+**Why:** The judge is supplementary. A run's deterministic scores must always be reliable. Users see judge failures in output but never lose benchmark data.
+
+**Implementation:** Try/catch around every judge call with null fallback. Store NULL in DB on failure. Display "(judge failed)" in output.
+
+### Pattern 2: Structured JSON with Fallback Parsing
+
+**What:** Request JSON from the judge model but handle non-JSON responses gracefully.
+
+**Why:** Not all models behind OpenClaw reliably produce JSON. The regex extraction handles markdown fences and preamble text. Zod validation catches malformed scores.
+
+**Implementation:** Regex extract `\{[\s\S]*\}` from response, then Zod-validate the parsed object.
+
+### Pattern 3: Same 1-5 Integer Scale
+
+**What:** Use the same 1-5 integer scale for judge scores that deterministic scoring already uses.
+
+**Why:** Scores are directly comparable. The existing `formatScore()` function and color coding work unchanged for judge scores. Literature confirms integer scales outperform float scales for LLM judges.
+
+### Pattern 4: Reuse Existing Provider
+
+**What:** Judge calls go through the same `OpenClawProvider` instance used for model evaluation.
+
+**Why:** No new HTTP client code. Same retry logic, same error handling, same auth. The judge model is just another model accessible via OpenClaw.
+
+### Pattern 5: Default Rubrics with Per-Task Override
+
+**What:** Ship default rubrics per category. Allow task authors to override with `judge_rubric` in YAML.
+
+**Why:** Most tasks work fine with category-level rubrics. Custom rubrics are only needed for unusual evaluation criteria. Keeps the common case zero-config.
+
+## Anti-Patterns to Avoid
+
+### Anti-Pattern 1: Separate Judge Run Phase
+
+**What:** Running all deterministic scoring first, then all judge scoring in a second pass.
+
+**Why bad:** Doubles wall-clock time perception. User sees tasks complete, then waits again. A crash between phases loses all judge results. Complicates incremental persistence.
+
+**Instead:** Judge each response immediately after deterministic scoring, within the same task loop iteration. Single DB insert per (model, task) pair with both scores.
+
+### Anti-Pattern 2: Judge as a Scoring Method Variant
+
+**What:** Adding `llm_judge` as a variant in the `scoring_method` discriminated union (alongside `exact_match`, `contains`, etc.).
+
+**Why bad:** Makes judge scoring mutually exclusive with deterministic scoring. A task would be either deterministic OR judge-scored, not both. Contradicts the dual-scoring requirement. Breaks the existing exhaustive switch statement in `engine.ts`.
+
+**Instead:** Judge scoring is orthogonal to deterministic scoring. Every task has a deterministic `scoring_method`. It optionally also gets a judge score when judge is enabled at run time.
+
+### Anti-Pattern 3: Self-Judging
+
+**What:** Using an evaluated model as the judge for its own output.
+
+**Why bad:** Self-evaluation bias. Models rate their own outputs 10-15% higher than independent judges.
+
+**Instead:** Configure a separate judge model. Warn (do not block) if the judge model overlaps with evaluated models.
+
+### Anti-Pattern 4: Separate Judge Results Table
+
+**What:** Creating a `judge_results` table with a foreign key to `results`.
+
+**Why bad:** Every query needs a JOIN. Comparison tables, category rollups, JSON snapshots, and detail views all need both scores. Judge results are strictly 1:1 with task results.
+
+**Instead:** Add nullable columns to the existing `results` table. NULL means "not judged." Backward compatible with existing data.
+
+## Build Order
+
+Dependencies flow downward. Each phase uses components from previous phases.
+
+### Phase 1: Foundation (Types + Schema + Config)
+
+**New/modified files:**
+- `src/scoring/types.ts` -- Add `JudgeResult`, `JudgeConfig` interfaces
+- `src/config/schema.ts` -- Add optional `judge` section to `ConfigSchema`
+- `src/tasks/schema.ts` -- Add optional `judge_rubric` to `BaseTaskSchema`
+- `src/db/schema.ts` -- Add `judgeScore`, `judgeModel`, `judgeDetails` to results; `judgeModel` to runs
+- `src/types/index.ts` -- Add judge fields to `TaskResult`
+- DB migration via `drizzle-kit generate`
+
+**Why first:** Everything else depends on these types and the DB columns. Migration must happen before any judge data can be stored.
+
+**Tests:** Schema validation for new config fields, task YAML with/without `judge_rubric`, migration applies cleanly.
+
+### Phase 2: Judge Engine (Core Logic)
+
+**New files:**
+- `src/scoring/judge-prompt.ts` -- Prompt builder with default rubrics per category
+- `src/scoring/judge.ts` -- Judge engine (API call + response parsing + error handling)
+
+**Why second:** Needs types from Phase 1. Required by orchestration in Phase 3. Can be fully unit-tested with a mocked provider before any integration work.
+
+**Tests:** Prompt construction for each category. Prompt construction with custom rubric. JSON parsing: valid JSON, markdown-wrapped JSON, no JSON, score out of range, missing fields. Null-score fallback on every failure mode.
+
+### Phase 3: Run Orchestration
+
+**Modified files:**
+- `src/cli/commands/run.ts` -- `--judge` flag, judge config resolution, judge call in task loop, dual-score progress display, DB insert with judge columns
+
+**Why third:** Needs judge engine from Phase 2. Wires config, provider, judge, and DB together.
+
+**Tests:** Integration test (mocked provider): judge called when configured, skipped when not, failure does not crash, both scores persisted, self-judge warning emitted.
+
+### Phase 4: Display + Output
+
+**Modified files:**
+- `src/results/formatter.ts` -- Dual-column comparison tables and category summaries
+- `src/results/types.ts` -- `RunSnapshot` with judge fields
+- `src/results/repository.ts` -- Snapshot builder includes judge data
+- `src/cli/commands/results.ts` -- Detail view shows judge scores
+
+**Why last:** Needs data flowing from Phase 3. Display is the terminal consumer. Must handle both with-judge and without-judge data for backward compatibility.
+
+**Tests:** Table rendering with and without judge data. Snapshot builder with judge fields. Backward compatibility: existing runs (no judge columns) render correctly.
+
+### Phase Dependency Graph
 
 ```
-User invokes: benchmark compare <run-id-1> <run-id-2>
+Phase 1: Types + Schema + Config + Migration
     |
     v
-Result Store loads both run files
+Phase 2: Judge Engine (prompt builder + scorer + parser)
     |
     v
-Reporter generates diff view:
-  - Score deltas per model per task
-  - Ranking changes
-  - Regression/improvement highlights
+Phase 3: Run Orchestration (--judge flag, judge in task loop)
+    |
+    v
+Phase 4: Display + Output (dual columns, snapshots, results view)
 ```
 
-### Key Data Flows
+Each phase is independently testable and deliverable.
 
-1. **Task Definition to Prompt:** YAML `prompt` field is loaded as-is (no template interpolation needed for static benchmarks). Future: Jinja2-style templates for parameterized tasks.
-2. **API Response to Score:** Raw completion text flows through evaluator, producing a 0.0-1.0 score. The evaluator choice is declared in the task YAML, resolved at runtime via the strategy pattern.
-3. **Scores to Report:** Individual TaskResult scores are aggregated by model (mean score per category, overall mean) and formatted by the selected reporter.
+## Scalability Considerations
 
-## Scaling Considerations
-
-| Scale | Architecture Adjustments |
-|-------|--------------------------|
-| 5-10 models, 20 tasks | Sequential execution is fine. Single JSON result file. No optimization needed. |
-| 20+ models, 50+ tasks | Concurrent API calls with rate limiting (configurable concurrency). Progress bar becomes important. |
-| Repeated daily runs | Result store needs indexing (filename convention: `YYYY-MM-DD_HH-mm-ss.json`). Comparison tooling becomes essential. |
-
-### Scaling Priorities
-
-1. **First bottleneck: API latency.** A benchmark suite of 20 tasks x 10 models = 200 API calls. At ~2-5 seconds each, that is 7-17 minutes sequentially. Solution: concurrent execution with configurable parallelism (default: 3-5 concurrent calls to avoid rate limits).
-2. **Second bottleneck: LLM-as-judge calls.** If subjective tasks use another LLM to evaluate, that doubles API calls. Solution: use deterministic evaluators wherever possible, reserve LLM-judge for creative/subjective tasks only.
-
-## Anti-Patterns
-
-### Anti-Pattern 1: Hardcoded Task Definitions
-
-**What people do:** Define benchmark tasks as TypeScript objects or inline strings in source code.
-**Why it's wrong:** Adding a new task requires code changes, rebuilds, and understanding TypeScript. Kills extensibility for non-developer users.
-**Do this instead:** YAML task files in a dedicated directory. The application discovers them at startup. This is the universal pattern across lm-evaluation-harness, promptfoo, and deepeval.
-
-### Anti-Pattern 2: Monolithic Evaluator
-
-**What people do:** One giant `evaluate()` function with if/else branches for each scoring method.
-**Why it's wrong:** Every new evaluation method touches the same function. Testing becomes painful. Coupling increases.
-**Do this instead:** Strategy pattern. Each evaluator is its own module implementing a shared interface. Tasks declare which evaluator to use by name.
-
-### Anti-Pattern 3: Storing Only Scores (Not Outputs)
-
-**What people do:** Save final scores but discard the raw model outputs.
-**Why it's wrong:** Cannot debug why a model scored low. Cannot re-evaluate with improved criteria. Cannot do manual review.
-**Do this instead:** Store everything -- prompt, raw output, score, reasoning, latency, token usage. Disk is cheap. Debuggability is priceless.
-
-### Anti-Pattern 4: Tight Coupling to Specific API Shape
-
-**What people do:** Scatter OpenClaw API specifics (headers, endpoints, response parsing) throughout the codebase.
-**Why it's wrong:** If OpenClaw changes their API or you add a second provider, refactoring touches every file.
-**Do this instead:** Single provider adapter module. Everything else talks to the `LLMProvider` interface. Only one file knows about OpenClaw's HTTP specifics.
-
-### Anti-Pattern 5: Synchronous-Only Execution
-
-**What people do:** Run all model calls sequentially, waiting for each to complete before starting the next.
-**Why it's wrong:** A 200-call benchmark takes 15+ minutes instead of 3-4 minutes.
-**Do this instead:** Design the orchestrator for concurrent execution from the start, even if initial concurrency is 1. Use `Promise.all` with a concurrency limiter (p-limit or similar).
-
-## Integration Points
-
-### External Services
-
-| Service | Integration Pattern | Notes |
-|---------|---------------------|-------|
-| OpenClaw API | REST HTTP client with Bearer token auth | Single gateway for all models. Model selection via request parameter. Rate limits apply per-model. |
-| LLM Judge (via OpenClaw) | Same API client, different model parameter | Use a strong model (GPT-4 or equivalent) as judge. Keep judge model consistent across runs for comparable results. |
-
-### Internal Boundaries
-
-| Boundary | Communication | Notes |
-|----------|---------------|-------|
-| CLI to Orchestrator | Direct function call | CLI constructs a `RunConfig` object and passes to `orchestrator.run()` |
-| Orchestrator to Provider | Async interface call | Orchestrator never constructs HTTP requests directly. Always goes through `LLMProvider` interface. |
-| Orchestrator to Evaluator | Async interface call | Evaluator is resolved from task YAML `evaluation.type` field. Orchestrator does not know evaluator internals. |
-| Evaluator to Provider | Optional async call | Only LLM-as-judge evaluator needs provider access. Deterministic evaluators are pure functions. |
-| Orchestrator to Store | Direct function call | Store receives a complete `BenchmarkRun` object after all tasks complete. |
-| Store to Reporter | Reporter reads from store | Reporter loads run files and formats them. Store does not trigger reporting. |
-
-## Build Order (Dependencies Between Components)
-
-The following build order respects component dependencies. Each phase can only begin after its prerequisites exist.
-
-| Order | Component | Depends On | Rationale |
-|-------|-----------|------------|-----------|
-| 1 | **Core Types** (`types.ts` across modules) | Nothing | All other components reference these interfaces. Define `TaskDefinition`, `CompletionRequest/Response`, `EvalResult`, `BenchmarkRun`, `RunConfig` first. |
-| 2 | **Provider Adapter** (OpenClaw client) | Core Types | Must be able to call the API before anything else works. This is the first thing to integration-test. |
-| 3 | **Task Registry + YAML Loader** | Core Types | Load and validate task YAML files. Depends only on type definitions. Write 2-3 sample task YAMLs alongside. |
-| 4 | **Deterministic Evaluators** | Core Types | Pure functions, easy to unit test. Start with `contains`, `exact-match`, `regex`. |
-| 5 | **Runner** (single task + single model) | Provider, Tasks, Evaluators | The atomic unit: take a task, call a model, score the output. This is the integration point. |
-| 6 | **Orchestrator** | Runner | Loop over models and tasks, manage concurrency. Uses Runner as its building block. |
-| 7 | **Result Store** | Core Types | Write/read `BenchmarkRun` JSON files. Simple file I/O. |
-| 8 | **CLI Layer** | Orchestrator, Store | Thin wrapper. Parse args, construct `RunConfig`, call orchestrator, trigger reporter. |
-| 9 | **Terminal Reporter** | Store, Core Types | Format results as terminal tables. This is the minimum viable output. |
-| 10 | **LLM-as-Judge Evaluator** | Provider, Core Types | Requires provider access. More complex than deterministic evaluators. Add after core pipeline works. |
-| 11 | **Additional Reporters** (JSON, Markdown) | Store, Core Types | Nice-to-have. Add after terminal reporter proves the data model works. |
-| 12 | **Comparison Command** | Store, Reporter | Loads two runs and diffs them. Requires store and reporter to exist. |
-
-**Key insight:** Build the "single task, single model" path end-to-end first (types, provider, one task, one evaluator, runner). Then wrap it in orchestrator + CLI. This matches the pattern seen in promptfoo and lm-evaluation-harness where the atomic evaluation unit was built and proven before orchestration was added.
+| Concern | 15 tasks x 3 models (current) | 50 tasks x 10 models | Mitigation |
+|---------|-------------------------------|----------------------|------------|
+| Extra API calls | +45 judge calls per run | +500 judge calls per run | Acceptable for CLI. Judge `maxTokens` capped at 512 (fast responses). |
+| Run duration | ~2x with judge | ~2x with judge | Judge calls are I/O-bound on the same gateway. Future: parallel judge calls. |
+| DB storage | +3 nullable columns, trivial | Same schema, more rows | SQLite handles this. JSON in `judge_details` keeps schema flexible. |
+| Token cost | ~700 tokens per judge call (500 prompt + 200 response) | Same per-call | Print token usage summary when judge is enabled. |
 
 ## Sources
 
-- [EleutherAI lm-evaluation-harness architecture](https://slyracoon23.github.io/blog/posts/2025-03-21_eleutherai-evaluation-methods.html) -- detailed component breakdown, YAML task pattern, evaluator pipeline
-- [EleutherAI lm-evaluation-harness DeepWiki](https://deepwiki.com/EleutherAI/lm-evaluation-harness) -- module interaction diagram, registry pattern, data flow lifecycle
-- [promptfoo GitHub](https://github.com/promptfoo/promptfoo) -- TypeScript monorepo architecture, declarative config pattern, provider abstraction
-- [Confident AI: Build LLM Evaluation Framework from Scratch](https://www.confident-ai.com/blog/how-to-build-an-llm-evaluation-framework-from-scratch) -- test case structure, evaluator design, async execution patterns
-- [llm-benchmark-cli](https://github.com/Danmoreng/llm-benchmark-cli) -- minimal Node.js benchmark CLI, simple pipeline reference
-- [Anthropic: Demystifying Evals for AI Agents](https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents) -- eval suite / agent harness / evaluation harness separation
-- [Adaline LLM Evaluation Guide](https://www.adaline.ai/blog/llm-evaluation-guide) -- metric-based vs human vs LLM-as-judge evaluation approaches
+- [Promptfoo LLM Rubric Documentation](https://www.promptfoo.dev/docs/configuration/expected-outputs/model-graded/llm-rubric/) -- Structured judge output format (score, reasoning, pass), provider override, threshold support
+- [Monte Carlo: LLM-As-Judge 7 Best Practices](https://www.montecarlodata.com/blog-llm-as-judge/) -- 1-5 integer scale, criteria decomposition, structured JSON, chain-of-thought reasoning
+- [Evidently AI: LLM-as-a-Judge Complete Guide](https://www.evidentlyai.com/llm-guide/llm-as-a-judge) -- Direct assessment vs pairwise patterns, bias types and mitigation
+- [Confident AI: G-Eval Guide](https://www.confident-ai.com/blog/g-eval-the-definitive-guide) -- Chain-of-thought in judge prompts improves human alignment
+- Existing codebase: Full inspection of all source files in `src/scoring/`, `src/cli/commands/run.ts`, `src/db/schema.ts`, `src/results/`, `src/config/schema.ts`, `src/tasks/schema.ts`, `src/types/index.ts`, `src/providers/`
 
 ---
-*Architecture research for: LLM Benchmarking CLI Tool*
+*Architecture research for: LLM-as-Judge integration into LLM Benchmark CLI*
 *Researched: 2026-04-05*

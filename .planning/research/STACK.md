@@ -1,198 +1,217 @@
 # Technology Stack
 
-**Project:** LLM Benchmark CLI
+**Project:** LLM Benchmark CLI v1.1 (LLM-as-Judge & Documentation)
 **Researched:** 2026-04-05
+**Scope:** Stack additions for LLM-as-judge scoring and README/docs. Existing stack is validated and NOT re-researched.
 
-## Language Decision: TypeScript (Node.js)
+## Executive Summary
 
-**Why TypeScript over Python or Go:**
+**No new dependencies needed.** The existing stack already contains everything required for LLM-as-judge scoring and documentation. The openai SDK (^6.33.0) has native Zod 4 structured output support via `zodResponseFormat`. Prompt templating is trivially handled with TypeScript template literals -- no templating library warranted for rubric prompts. Documentation is a manual writing task with no tooling requirement.
 
-- **OpenClaw uses an OpenAI-compatible API.** The `openai` npm SDK (v6.18.0) is the most mature, actively maintained client for this protocol. Python's openai SDK is comparable, but Go has no official SDK -- you'd hand-roll HTTP calls.
-- **Rapid prototyping with type safety.** This is a developer tool, not a high-throughput service. TypeScript gives you the DX benefits of static typing and autocompletion without Go's boilerplate or Python's runtime type ambiguity.
-- **ESM ecosystem is mature.** Node.js 20+ has stable ESM support. The entire modern toolchain (Vitest, tsup, Commander 14, Zod 4) works natively with ESM TypeScript.
-- **Single ecosystem for CLI + HTTP + data.** No need to bridge language boundaries. Commander for CLI parsing, native fetch for HTTP, better-sqlite3 for persistence -- all TypeScript-native.
+## What the Existing Stack Already Provides
 
-**Why NOT Python:** Python would work fine for this project. The ML ecosystem advantage is irrelevant here (we're calling APIs, not running models locally). Python's CLI tooling (Click, Typer) is good but the packaging/distribution story is worse than Node.js. The `openai` Python SDK is excellent, but TypeScript's type inference catches more bugs at compile time.
+### LLM-as-Judge Scoring
 
-**Why NOT Go:** Overkill for a personal benchmarking tool. The compilation step adds friction during development. No official OpenAI SDK means writing a custom HTTP client layer. Go's strength (performance, single binary) is not needed -- this tool spends 99% of its time waiting for API responses.
+| Existing Technology | How It Serves v1.1 | Notes |
+|---------------------|---------------------|-------|
+| openai SDK ^6.33.0 | Judge LLM API calls via OpenClaw; `zodResponseFormat` for structured judge output | Zod 4 support fixed in v6.7.0; project already on ^6.33.0 |
+| Zod ^4.3.6 | Define judge response schema (score, reasoning, pass/fail) | Avoid discriminated unions in judge schema -- see Pitfalls |
+| OpenClawProvider | Reuse same provider for judge calls; just pass a different model ID | No new provider code needed |
+| better-sqlite3 + Drizzle | Store judge scores alongside deterministic scores | Add columns or a new table for judge results |
+| chalk + cli-table3 | Dual score display in comparison tables | Extend existing table rendering |
+| yaml ^2.8.3 | Could store judge rubric config in existing YAML format | Optional: rubrics could also be hardcoded per task |
 
-**Confidence:** HIGH -- Language choice is well-suited to the project requirements and user's existing workflow.
+### Documentation
 
-## Recommended Stack
+| Need | Solution | Why No New Tool |
+|------|----------|-----------------|
+| README.md | Write manually | 15 tasks, 4 commands -- small enough to document by hand |
+| Usage examples | Write manually | CLI help text (`--help`) already exists via Commander.js |
+| Task format docs | Write manually | YAML schema is already defined in Zod; document the schema |
 
-### Runtime & Build
+## New Stack Additions
 
-| Technology | Version | Purpose | Why |
-|------------|---------|---------|-----|
-| Node.js | >= 20 LTS | Runtime | LTS with stable ESM, native fetch, required by Commander 14 |
-| TypeScript | ~5.7 | Type system | Current stable, excellent inference, strict mode |
-| tsup | ~8.x | Build/bundle | Zero-config esbuild-powered bundler; produces ESM output for CLI distribution |
-| tsx | ~4.x | Dev runner | Run .ts files directly during development without compilation step |
+**None.** Zero new production or dev dependencies.
 
-**Confidence:** HIGH -- All versions verified via npm/official docs.
+## Key Integration: Structured Judge Output with openai SDK
 
-### CLI Framework
+The critical integration point is getting structured JSON from the judge LLM. The openai SDK provides this natively.
 
-| Technology | Version | Purpose | Why |
-|------------|---------|---------|-----|
-| Commander.js | ^14.0.3 | CLI parsing | 500M+ weekly downloads, fastest startup (18-25ms), zero dependencies, excellent TypeScript types. Commander 15 (ESM-only) ships May 2026; v14 gets security updates until May 2027. |
+### How It Works
 
-**Why NOT yargs:** Slower startup (35-48ms), heavier API surface. The extra middleware and type coercion features are unnecessary for this project's straightforward command structure.
+The openai SDK's `client.beta.chat.completions.parse()` method accepts a `response_format` parameter built from a Zod schema via `zodResponseFormat()`. This forces the LLM to return JSON matching the schema, with automatic parsing and type safety.
 
-**Why NOT oclif:** 85-135ms startup, generates scaffolding designed for large enterprise CLIs with plugin systems. Massive overkill for a personal benchmarking tool.
-
-**Why NOT Ink (React-based TUI):** We need batch output (tables, reports), not interactive terminal UIs. Ink adds React as a dependency for no benefit.
-
-**Confidence:** HIGH -- Download stats, startup benchmarks, and API surface verified.
-
-### HTTP Client / LLM Integration
-
-| Technology | Version | Purpose | Why |
-|------------|---------|---------|-----|
-| openai | ^6.18.0 | OpenClaw API client | Official OpenAI TypeScript SDK; OpenClaw exposes an OpenAI-compatible API, so this SDK works directly by pointing `baseURL` at the OpenClaw gateway. Handles streaming, retries, types for all endpoints. |
-
-**Why NOT raw fetch/axios/undici:** The `openai` SDK already wraps fetch internally, provides typed request/response objects for chat completions, handles error parsing, and supports automatic retries. Writing a raw HTTP client duplicates work the SDK already does.
-
-**Why NOT @ai-sdk/openai-compatible (Vercel AI SDK):** Adds unnecessary abstraction layers designed for streaming UI use cases. The official `openai` package is simpler and more direct for batch benchmarking.
-
-**Configuration approach:**
 ```typescript
-import OpenAI from 'openai';
+import { zodResponseFormat } from 'openai/helpers/zod';
+import { z } from 'zod';
 
-const client = new OpenAI({
-  baseURL: 'http://localhost:PORT/v1', // OpenClaw gateway
-  apiKey: process.env.OPENCLAW_API_KEY,
+// Judge response schema -- simple object, NO discriminated unions
+const JudgeResponseSchema = z.object({
+  score: z.number().int().min(0).max(5),
+  reasoning: z.string(),
+  pass: z.boolean(),
+});
+
+type JudgeResponse = z.infer<typeof JudgeResponseSchema>;
+
+// Usage with existing OpenAI client
+const completion = await client.beta.chat.completions.parse({
+  model: judgeModelId,
+  messages: [
+    { role: 'system', content: judgeSystemPrompt },
+    { role: 'user', content: judgeUserPrompt },
+  ],
+  response_format: zodResponseFormat(JudgeResponseSchema, 'judge_evaluation'),
+  temperature: 0,
+});
+
+const judgeResult: JudgeResponse = completion.choices[0].message.parsed;
+```
+
+**Confidence:** HIGH -- openai SDK ^6.33.0 with Zod 4 structured outputs is verified working (Zod 4 support added in v6.7.0, union issue only affects discriminated unions which we avoid).
+
+### Fallback: Manual JSON Parsing
+
+Not all OpenClaw-proxied models support structured output (`response_format`). If a judge model does not support it, the fallback is:
+
+1. Instruct the judge via prompt to return JSON
+2. Parse response with `JSON.parse()`
+3. Validate with `JudgeResponseSchema.parse()`
+
+This is a runtime concern, not a stack concern. Both paths use existing dependencies.
+
+### Why NOT Use a Templating Library
+
+Judge rubric prompts are structured but not complex enough to warrant a dependency like Handlebars, Mustache, or Nunjucks. The prompts need:
+
+1. Task prompt injection
+2. Model response injection
+3. Category-specific rubric criteria
+4. Scoring scale description
+
+TypeScript template literals handle this cleanly:
+
+```typescript
+function buildJudgePrompt(task: Task, modelResponse: string, rubric: string): string {
+  return `You are evaluating an LLM response to a benchmark task.
+
+## Task
+${task.prompt}
+
+## Model Response
+${modelResponse}
+
+## Evaluation Rubric
+${rubric}
+
+Score the response from 0-5 based on the rubric above.`;
+}
+```
+
+A templating library adds a dependency for zero benefit here. The prompts are internal (not user-editable templates), the variable count is small, and TypeScript gives you type checking on the interpolated values.
+
+## Critical Pitfall: Zod 4 Discriminated Unions in Structured Output
+
+**Status:** Open issue as of March 2026 (openai/openai-node#1709)
+
+Zod 4.1.13+ generates `oneOf` (instead of `anyOf`) for discriminated unions in JSON Schema output. The OpenAI API rejects `oneOf` in strict mode structured outputs.
+
+**Impact on this project:** The judge response schema MUST be a simple `z.object()`, not a `z.discriminatedUnion()`. This is not a limitation -- the judge always returns the same shape (score + reasoning + pass).
+
+**The existing task schema uses `z.discriminatedUnion`** for different scoring methods, but that schema is not sent to the API as a response format -- it is only used locally for YAML validation. No issue there.
+
+## Prompt Templating Strategy: Rubric-Per-Category
+
+Based on LLM-as-judge best practices (Confident AI, Monte Carlo Data, Evidently AI guides), the recommended approach:
+
+| Practice | Implementation | Rationale |
+|----------|---------------|-----------|
+| Category-specific rubrics | One rubric string per category (reasoning, coding, instruction_following, general_knowledge) | Different categories need different evaluation criteria |
+| Integer scoring scale (0-5) | Matches existing `ScoringResult.score` range | Consistent with deterministic scores; categorical integers outperform floats for LLM judges |
+| Chain-of-thought reasoning | Require `reasoning` field in judge schema | Forces judge to explain before scoring; improves consistency |
+| Reference-guided judging | Include task's expected output/pattern in judge prompt when available | Gives judge a ground truth anchor; reduces hallucinated scores |
+| Temperature 0 | Set in judge API call | Maximizes reproducibility across runs |
+
+## Configuration Extension
+
+The existing `ConfigSchema` needs a small extension for judge settings. No new library needed:
+
+```typescript
+// Extend existing ConfigSchema
+const ConfigSchema = z.object({
+  // ... existing fields ...
+  judge: z.object({
+    model: z.string().min(1),           // default judge model ID
+    temperature: z.number().default(0), // always 0 for reproducibility
+    max_tokens: z.number().default(1024),
+  }).optional(),  // optional = backward compatible with existing configs
 });
 ```
 
-**Confidence:** HIGH -- OpenClaw's OpenAI-compatible API is documented; the SDK's baseURL override is a standard pattern.
+CLI override via `--judge <model-id>` flag on the `run` command.
 
-### Validation & Configuration
+## What NOT to Add
 
-| Technology | Version | Purpose | Why |
-|------------|---------|---------|-----|
-| Zod | ^4.3.6 | Schema validation | TypeScript-first, runtime validation for config files, API responses, benchmark task definitions. Zod 4 (released July 2025) is the current stable. |
+| Temptation | Why Avoid |
+|------------|-----------|
+| Handlebars/Mustache/Nunjucks | Template literals suffice for 4-5 prompt variables; adds dependency for no benefit |
+| LangChain / LlamaIndex | Massive frameworks for what is a single structured API call; project already has openai SDK |
+| TypeDoc / API doc generator | Project is a CLI tool, not a library; README + `--help` is the right docs surface |
+| Markdown generator library | README is a one-time write, not generated from code |
+| Prompt management library (PromptLayer, etc.) | Over-engineering for ~4 rubric templates stored as constants |
+| Separate judge scoring database | Extend existing tables; same SQLite database, same Drizzle schema |
+| JSON Schema library | openai SDK + Zod handle schema conversion internally |
 
-**Why NOT io-ts or ArkType:** Zod has won the TypeScript validation ecosystem. 30M+ weekly downloads, first-class TypeScript inference, and the standard choice in the modern TS stack.
+## Database Schema Extension
 
-**Confidence:** HIGH -- Version verified on npm.
+No new database dependency. Extend existing Drizzle schema:
 
-### Data Persistence
-
-| Technology | Version | Purpose | Why |
-|------------|---------|---------|-----|
-| better-sqlite3 | ^12.8.0 | SQLite driver | Synchronous API (perfect for CLI -- no async overhead for simple reads/writes), fastest SQLite driver for Node.js, zero external dependencies beyond the native addon. |
-| drizzle-orm | ^0.45.2 | ORM/query builder | Type-safe SQL queries, lightweight (no Prisma-style engine binary), native better-sqlite3 integration. Migration support via drizzle-kit. |
-| drizzle-kit | latest | Migrations | CLI tool for generating and running schema migrations. |
-
-**Why SQLite over JSON files:** Benchmark results are relational data (models, tasks, runs, scores). SQL queries make comparison reports trivial. SQLite is zero-config, single-file, and portable.
-
-**Why NOT Prisma:** Prisma requires a binary engine (~15MB), has slower cold starts, and is heavier than needed for a CLI tool's simple schema. Drizzle is SQL-first and lighter.
-
-**Why NOT raw better-sqlite3 without ORM:** Drizzle adds type safety to queries with minimal overhead. The schema-as-code approach means TypeScript catches query errors at compile time.
-
-**Confidence:** MEDIUM -- Drizzle v1.0 is still in beta. The 0.45.x line is stable and production-used, but API changes are possible. Pin versions carefully.
-
-### Output Formatting
-
-| Technology | Version | Purpose | Why |
-|------------|---------|---------|-----|
-| chalk | ^5.4.1 | Terminal colors | Pure ESM (our project is ESM). Adds color to scores, pass/fail indicators, headers. |
-| cli-table3 | ^0.6.x | Table rendering | Unicode tables with column alignment, cell spanning, ANSI color support. Battle-tested, actively maintained. |
-
-**Why chalk 5.x and NOT 4.x:** Our project is ESM-native. Chalk 5 is pure ESM; Chalk 4 is CJS. No reason to use the legacy version.
-
-**Why NOT console-table-printer:** cli-table3 has broader adoption and more flexible styling. console-table-printer is fine but less configurable.
-
-**Confidence:** HIGH -- Both packages verified, widely used, stable APIs.
-
-### Testing
-
-| Technology | Version | Purpose | Why |
-|------------|---------|---------|-----|
-| Vitest | ^4.1.2 | Test runner | Native ESM + TypeScript support out of the box, 17M weekly downloads, fastest modern test runner. No configuration needed for TS projects. |
-
-**Why NOT Jest:** Jest requires additional configuration for ESM and TypeScript (transform, moduleNameMapper). Vitest works with zero config in a modern TS project. It's faster and has better DX.
-
-**Confidence:** HIGH -- Version verified, widely adopted for new TS projects.
-
-### Development Tools
-
-| Technology | Version | Purpose | Why |
-|------------|---------|---------|-----|
-| ESLint | ^9.x | Linting | Flat config format (eslint.config.js), typescript-eslint for type-aware rules |
-| typescript-eslint | ^8.x | TS linting | Type-checked linting rules catch real bugs |
-| Prettier | ^3.x | Formatting | Consistent code style, no debates |
-
-**Confidence:** HIGH -- Standard tooling, stable.
+| Approach | Recommendation |
+|----------|---------------|
+| New `judge_results` table | YES -- separate from deterministic results for clean queries |
+| Add columns to existing results table | NO -- mixing deterministic and judge data complicates queries |
+| Store judge reasoning | YES -- in a `reasoning` text column; valuable for debugging judge behavior |
+| Store judge model ID | YES -- track which model judged each response |
 
 ## Alternatives Considered
 
 | Category | Recommended | Alternative | Why Not |
 |----------|-------------|-------------|---------|
-| Language | TypeScript | Python | No type safety advantage, worse packaging/distribution |
-| Language | TypeScript | Go | No official OpenAI SDK, overkill for API-bound tool |
-| CLI Framework | Commander.js | yargs | Slower startup, unnecessary complexity |
-| CLI Framework | Commander.js | oclif | Enterprise scaffolding overkill |
-| HTTP/LLM | openai SDK | Raw fetch | Duplicates typed API client work |
-| Database | SQLite + Drizzle | JSON files | No query capability for comparisons |
-| Database | Drizzle | Prisma | Binary engine too heavy for CLI |
-| Testing | Vitest | Jest | Poor ESM/TS support out of box |
-| Colors | chalk 5 | picocolors | picocolors is smaller but chalk has richer API for formatted reports |
+| Structured output | openai SDK `zodResponseFormat` | Manual JSON.parse + Zod validate | Duplicates what SDK does natively; loses retry-on-parse-failure |
+| Structured output | openai SDK `zodResponseFormat` | `response_format: { type: 'json_object' }` | No schema enforcement; requires prompt-level JSON instruction |
+| Prompt templating | Template literals | Handlebars | Dependency for zero benefit at this scale |
+| Prompt templating | Template literals | Dedicated prompt file format | Over-engineering; prompts are code, not user content |
+| Documentation | Manual README | TypeDoc | TypeDoc generates API docs; users need usage docs |
+| Documentation | Manual README | Docusaurus/VitePress | Documentation site for a CLI with 4 commands is absurd |
+| Judge orchestration | Direct openai SDK calls | LangChain evaluation | 1000x more dependency surface for a single structured call |
 
-## Project Structure
-
-```
-llm-benchmark/
-  src/
-    cli/           # Commander command definitions
-    benchmarks/    # Benchmark task definitions and runner
-    models/        # OpenClaw/OpenAI client wrapper
-    db/            # Drizzle schema, migrations, queries
-    reports/       # Output formatting (tables, file export)
-    config/        # Zod schemas for configuration
-    index.ts       # CLI entry point
-  tests/
-  drizzle/         # Generated migrations
-  tsup.config.ts
-  vitest.config.ts
-  tsconfig.json
-  package.json
-```
-
-## Installation
+## Installation Changes
 
 ```bash
-# Core dependencies
-npm install commander openai zod better-sqlite3 drizzle-orm chalk cli-table3
-
-# Dev dependencies
-npm install -D typescript tsx tsup vitest @types/better-sqlite3 drizzle-kit eslint @typescript-eslint/eslint-plugin prettier
-
-# Type definitions
-npm install -D @types/node
+# No changes needed. Zero new dependencies.
+# Existing openai SDK + Zod already provide structured output support.
 ```
 
-## Key Configuration Notes
+## Version Compatibility Matrix
 
-1. **package.json** must set `"type": "module"` for ESM
-2. **tsconfig.json** should use `"module": "NodeNext"` and `"moduleResolution": "NodeNext"`
-3. **tsup.config.ts** should target `"node20"` and output format `["esm"]`
-4. **Commander 14** is CJS-compatible but works fine when imported via ESM
-5. **better-sqlite3** requires native compilation -- will need `node-gyp` and build tools on the system
-6. **openai SDK** baseURL must point to OpenClaw gateway, not api.openai.com
+| Package | Current Version | v1.1 Requirement | Status |
+|---------|----------------|-------------------|--------|
+| openai | ^6.33.0 | >= 6.7.0 (Zod 4 structured output) | SATISFIED |
+| zod | ^4.3.6 | Any Zod 4.x (avoid discriminated unions in API schemas) | SATISFIED with caveat |
+| better-sqlite3 | ^12.8.0 | No change | SATISFIED |
+| drizzle-orm | ^0.45.2 | No change (schema extension only) | SATISFIED |
+| chalk | ^5.6.2 | No change | SATISFIED |
+| cli-table3 | ^0.6.5 | No change | SATISFIED |
+| commander | ^14.0.3 | No change (add --judge flag) | SATISFIED |
 
 ## Sources
 
-- Commander.js: https://www.npmjs.com/package/commander (v14.0.3, verified 2026-04-05)
-- OpenAI Node SDK: https://www.npmjs.com/package/openai (v6.18.0, verified 2026-04-05)
-- Vitest: https://vitest.dev/blog/vitest-4 (v4.1.2, verified 2026-04-05)
-- Zod: https://www.npmjs.com/package/zod (v4.3.6, verified 2026-04-05)
-- better-sqlite3: https://www.npmjs.com/package/better-sqlite3 (v12.8.0, verified 2026-04-05)
-- drizzle-orm: https://www.npmjs.com/package/drizzle-orm (v0.45.2, verified 2026-04-05)
-- chalk: https://www.npmjs.com/package/chalk (v5.4.1, verified 2026-04-05)
-- cli-table3: https://github.com/cli-table/cli-table3 (v0.6.x, verified 2026-04-05)
-- tsup: https://tsup.egoist.dev/ (verified 2026-04-05)
-- CLI framework comparison: https://npm-compare.com/commander,oclif,vorpal,yargs
-- HTTP client comparison: https://blog.logrocket.com/axios-vs-fetch-2025/
-- OpenClaw API compatibility: https://docs.openclaw.ai/gateway/local-models
+- OpenAI Structured Outputs guide: https://platform.openai.com/docs/guides/structured-outputs
+- Zod 4 compatibility fix (openai-node v6.7.0): https://github.com/openai/openai-node/issues/1602 -- RESOLVED
+- Zod 4 discriminated union issue (OPEN): https://github.com/openai/openai-node/issues/1709 -- workaround: use simple z.object()
+- Zod 4 support tracking: https://github.com/openai/openai-node/issues/1576
+- LLM-as-judge best practices: https://www.confident-ai.com/blog/why-llm-as-a-judge-is-the-best-llm-evaluation-method
+- LLM-as-judge evaluation templates: https://www.montecarlodata.com/blog-llm-as-judge/
+- LLM-as-judge complete guide: https://www.evidentlyai.com/llm-guide/llm-as-a-judge
+- OpenAI Node SDK structured output internals: https://deepwiki.com/openai/openai-node/5.4-automated-parsing-with-zod
+- Using zodResponseFormat tutorial: https://hooshmand.net/zod-zodresponseformat-structured-outputs-openai/
