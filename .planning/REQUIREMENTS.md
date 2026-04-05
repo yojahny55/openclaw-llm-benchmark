@@ -39,8 +39,8 @@ Requirements for initial release. Each maps to roadmap phases.
 
 - [x] **RSLT-01**: System displays an ASCII comparison table (models as columns, tasks as rows, scores in cells)
 - [x] **RSLT-02**: System persists each benchmark run as a JSON file with timestamp, model configs, task results, and scores
-- [ ] **RSLT-03**: User can view past runs with `llm-bench results`
-- [ ] **RSLT-04**: User can view detailed results for a specific run including full model responses
+- [x] **RSLT-03**: User can view past runs with `llm-bench results`
+- [x] **RSLT-04**: User can view detailed results for a specific run including full model responses
 - [x] **RSLT-05**: System shows category-level rollup scores (mean per category per model)
 
 ### Reliability
@@ -115,8 +115,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | SCOR-04 | Phase 2 | Complete |
 | RSLT-01 | Phase 4 | Complete |
 | RSLT-02 | Phase 4 | Complete |
-| RSLT-03 | Phase 4 | Pending |
-| RSLT-04 | Phase 4 | Pending |
+| RSLT-03 | Phase 4 | Complete |
+| RSLT-04 | Phase 4 | Complete |
 | RSLT-05 | Phase 4 | Complete |
 | RLBL-01 | Phase 3 | Complete |
 | RLBL-02 | Phase 3 | Complete |
