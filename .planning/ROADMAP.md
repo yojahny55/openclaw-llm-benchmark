@@ -75,12 +75,12 @@ Plans:
   2. Each benchmark run is persisted as a JSON file with timestamp, model configs, task results, and scores
   3. User can list past runs with `llm-bench results` and view detailed results for a specific run including full model responses
   4. User can see category-level rollup scores (mean score per category per model)
-**Plans**: TBD
+**Plans**: 2 plans
 **UI hint**: yes
 
 Plans:
-- [ ] 04-01: TBD
-- [ ] 04-02: TBD
+- [ ] 04-01-PLAN.md — Results types, formatter module (comparison table, category summary, detail view), and repository module (DB queries, JSON persistence)
+- [ ] 04-02-PLAN.md — Results CLI command, wire comparison table and JSON persistence into run command, human verification
 
 ## Progress
 
@@ -92,4 +92,4 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4
 | 1. CLI Foundation & Model Connectivity | 0/2 | Planning complete | - |
 | 2. Task Suite & Scoring Engine | 0/2 | Planning complete | - |
 | 3. Benchmark Orchestration & Reliability | 0/2 | Planning complete | - |
-| 4. Results & Comparison | 0/2 | Not started | - |
+| 4. Results & Comparison | 0/2 | Planning complete | - |
