@@ -23,17 +23,17 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Benchmark Tasks
 
-- [ ] **TASK-01**: System includes 12-16 predefined tasks across 4 categories (reasoning, coding, instruction following, general knowledge)
+- [x] **TASK-01**: System includes 12-16 predefined tasks across 4 categories (reasoning, coding, instruction following, general knowledge)
 - [x] **TASK-02**: Each task defines: prompt, category, expected output or evaluation criteria, and scoring method
-- [ ] **TASK-03**: Tasks are defined as YAML files that can be inspected and understood by the user
-- [ ] **TASK-04**: User can list available tasks with `llm-bench tasks`
+- [x] **TASK-03**: Tasks are defined as YAML files that can be inspected and understood by the user
+- [x] **TASK-04**: User can list available tasks with `llm-bench tasks`
 
 ### Scoring Engine
 
 - [x] **SCOR-01**: System scores tasks using deterministic methods: exact match, contains check, regex match
 - [x] **SCOR-02**: System supports constraint verification for instruction-following tasks (word count, format rules)
-- [ ] **SCOR-03**: Each task result includes: score (0-5), raw model response, scoring method used, and pass/fail
-- [ ] **SCOR-04**: Scoring is transparent — user can see why a score was assigned
+- [x] **SCOR-03**: Each task result includes: score (0-5), raw model response, scoring method used, and pass/fail
+- [x] **SCOR-04**: Scoring is transparent — user can see why a score was assigned
 
 ### Results & Comparison
 
@@ -105,14 +105,14 @@ Which phases cover which requirements. Updated during roadmap creation.
 | MODL-01 | Phase 1 | Complete |
 | MODL-02 | Phase 1 | Complete |
 | MODL-03 | Phase 1 | Complete |
-| TASK-01 | Phase 2 | Pending |
+| TASK-01 | Phase 2 | Complete |
 | TASK-02 | Phase 2 | Complete |
-| TASK-03 | Phase 2 | Pending |
-| TASK-04 | Phase 2 | Pending |
+| TASK-03 | Phase 2 | Complete |
+| TASK-04 | Phase 2 | Complete |
 | SCOR-01 | Phase 2 | Complete |
 | SCOR-02 | Phase 2 | Complete |
-| SCOR-03 | Phase 2 | Pending |
-| SCOR-04 | Phase 2 | Pending |
+| SCOR-03 | Phase 2 | Complete |
+| SCOR-04 | Phase 2 | Complete |
 | RSLT-01 | Phase 4 | Pending |
 | RSLT-02 | Phase 4 | Pending |
 | RSLT-03 | Phase 4 | Pending |

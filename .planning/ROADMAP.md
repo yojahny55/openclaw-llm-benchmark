@@ -48,7 +48,7 @@ Plans:
 
 Plans:
 - [x] 02-01-PLAN.md — Task schema, loader, and scoring engine with four scoring methods
-- [ ] 02-02-PLAN.md — 15 benchmark task YAML files, tasks CLI command, DB schema extension, run command scoring integration
+- [x] 02-02-PLAN.md — 15 benchmark task YAML files, tasks CLI command, DB schema extension, run command scoring integration
 
 ### Phase 3: Benchmark Orchestration & Reliability
 **Goal**: User can run a complete benchmark across multiple models with reliable execution and graceful failure handling
