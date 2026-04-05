@@ -1,0 +1,17 @@
+name: structured-json-output
+category: instruction_following
+prompt: "Return a JSON object with exactly three keys: 'name' (string), 'age' (number), and 'city' (string). Use any values you like. Return only the JSON, no markdown formatting."
+scoring_method: constraint_check
+constraints:
+  - type: contains_text
+    value: '"name"'
+    description: "Must contain name key"
+  - type: contains_text
+    value: '"age"'
+    description: "Must contain age key"
+  - type: contains_text
+    value: '"city"'
+    description: "Must contain city key"
+  - type: format_regex
+    value: '^\s*\{[\s\S]*\}\s*$'
+    description: "Must be wrapped in curly braces"

@@ -1,0 +1,5 @@
+name: code-explanation
+category: coding
+prompt: "Explain what this code does in one sentence: arr.reduce((a, b) => a + b, 0)"
+scoring_method: contains
+expected_output: "sum"

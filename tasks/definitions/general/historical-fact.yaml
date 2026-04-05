@@ -1,0 +1,5 @@
+name: historical-fact
+category: general_knowledge
+prompt: "In what year did the first Moon landing occur? Reply with just the year."
+scoring_method: exact_match
+expected_output: "1969"

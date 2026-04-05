@@ -1,0 +1,11 @@
+name: word-count-constraint
+category: instruction_following
+prompt: "Describe the color blue in exactly 10 words. Do not use more or fewer than 10 words."
+scoring_method: constraint_check
+constraints:
+  - type: word_count_min
+    value: 10
+    description: "Must have at least 10 words"
+  - type: word_count_max
+    value: 10
+    description: "Must have exactly 10 words"

@@ -1,0 +1,6 @@
+name: function-generation
+category: coding
+prompt: "Write a Python function called is_palindrome that takes a string and returns True if it's a palindrome (ignoring case and spaces), False otherwise. Return only the function code."
+scoring_method: regex
+expected_pattern: 'def\s+is_palindrome\s*\(.*\)[\s\S]*(lower|casefold)[\s\S]*(return|True|False)'
+system_prompt: "You are a code generator. Return only code, no explanations."

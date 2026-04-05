@@ -1,0 +1,17 @@
+name: haiku-format
+category: instruction_following
+prompt: "Write a haiku about programming. Follow the 5-7-5 syllable structure. Output only the three lines of the haiku, nothing else."
+scoring_method: constraint_check
+constraints:
+  - type: line_count_min
+    value: 3
+    description: "Must have at least 3 lines"
+  - type: line_count_max
+    value: 3
+    description: "Must have exactly 3 lines"
+  - type: word_count_min
+    value: 8
+    description: "Must have at least 8 words"
+  - type: word_count_max
+    value: 20
+    description: "Must not exceed 20 words"

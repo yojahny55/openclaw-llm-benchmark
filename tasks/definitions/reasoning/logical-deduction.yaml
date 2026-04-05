@@ -1,0 +1,5 @@
+name: logical-deduction
+category: reasoning
+prompt: "All roses are flowers. All flowers need water. Do roses need water? Answer with just 'Yes' or 'No'."
+scoring_method: exact_match
+expected_output: "Yes"

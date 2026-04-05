@@ -1,0 +1,5 @@
+name: translation-to-spanish
+category: general_knowledge
+prompt: "Translate 'The quick brown fox jumps over the lazy dog' to Spanish."
+scoring_method: contains
+expected_output: "zorro"

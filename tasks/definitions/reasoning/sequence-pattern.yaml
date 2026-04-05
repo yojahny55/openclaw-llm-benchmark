@@ -1,0 +1,5 @@
+name: sequence-pattern
+category: reasoning
+prompt: "What is the next number in this sequence: 2, 6, 18, 54, ...? Reply with just the number."
+scoring_method: exact_match
+expected_output: "162"

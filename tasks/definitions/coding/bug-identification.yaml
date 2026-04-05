@@ -1,0 +1,5 @@
+name: bug-identification
+category: coding
+prompt: "What is the bug in this code?\n\nfunction sum(arr) {\n  let total = 0;\n  for (let i = 0; i <= arr.length; i++) {\n    total += arr[i];\n  }\n  return total;\n}\n\nAnswer in one sentence."
+scoring_method: contains
+expected_output: "<="

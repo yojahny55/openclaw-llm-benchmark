@@ -1,0 +1,6 @@
+name: fizzbuzz-function
+category: coding
+prompt: "Write a JavaScript function called fizzbuzz that takes a number n and returns 'Fizz' if divisible by 3, 'Buzz' if divisible by 5, 'FizzBuzz' if divisible by both, or the number as a string otherwise. Return only the function code."
+scoring_method: regex
+expected_pattern: 'function\s+fizzbuzz\s*\(.*\)[\s\S]*Fizz[\s\S]*Buzz'
+system_prompt: "You are a code generator. Return only code, no explanations."

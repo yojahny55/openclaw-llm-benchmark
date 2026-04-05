@@ -1,0 +1,14 @@
+name: summarization
+category: general_knowledge
+prompt: "Summarize the theory of evolution by natural selection in 2-3 sentences."
+scoring_method: constraint_check
+constraints:
+  - type: contains_text
+    value: "natural selection"
+    description: "Must mention natural selection"
+  - type: word_count_min
+    value: 15
+    description: "Must be substantive (at least 15 words)"
+  - type: word_count_max
+    value: 100
+    description: "Must be concise (under 100 words)"

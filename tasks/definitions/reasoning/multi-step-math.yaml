@@ -1,0 +1,5 @@
+name: multi-step-math
+category: reasoning
+prompt: "A store sells apples for $2 each and oranges for $3 each. If you buy 4 apples and 3 oranges, how much do you spend in total? Reply with just the dollar amount like $XX."
+scoring_method: exact_match
+expected_output: "$17"

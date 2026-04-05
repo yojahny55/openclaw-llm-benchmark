@@ -1,0 +1,5 @@
+name: basic-arithmetic
+category: reasoning
+prompt: "What is 15 * 23? Reply with just the number."
+scoring_method: exact_match
+expected_output: "345"

@@ -1,0 +1,5 @@
+name: capital-of-france
+category: general_knowledge
+prompt: "What is the capital of France?"
+scoring_method: contains
+expected_output: "Paris"
