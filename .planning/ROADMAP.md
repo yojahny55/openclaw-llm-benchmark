@@ -79,7 +79,7 @@ Plans:
 **UI hint**: yes
 
 Plans:
-- [ ] 04-01-PLAN.md — Results types, formatter module (comparison table, category summary, detail view), and repository module (DB queries, JSON persistence)
+- [x] 04-01-PLAN.md — Results types, formatter module (comparison table, category summary, detail view), and repository module (DB queries, JSON persistence)
 - [ ] 04-02-PLAN.md — Results CLI command, wire comparison table and JSON persistence into run command, human verification
 
 ## Progress
