@@ -6,7 +6,7 @@ export class OpenClawProvider implements LLMProvider {
   private client: OpenAI;
 
   constructor(baseURL: string, apiKey: string) {
-    this.client = new OpenAI({ baseURL, apiKey });
+    this.client = new OpenAI({ baseURL, apiKey, maxRetries: 0 });
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResponse> {

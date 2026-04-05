@@ -34,6 +34,7 @@ describe('OpenClawProvider', () => {
     expect(constructorArgs[0]).toEqual({
       baseURL: 'https://api.openclaw.test/v1',
       apiKey: 'test-api-key',
+      maxRetries: 0,
     });
   });
 
