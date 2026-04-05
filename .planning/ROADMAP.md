@@ -44,11 +44,11 @@ Plans:
   3. System scores a model response using exact match, contains check, or regex match and produces a 0-5 score with pass/fail
   4. User can see why a specific score was assigned (scoring method and match details visible in output)
   5. System verifies constraint-based tasks (word count, format rules) and scores them accordingly
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 02-01: TBD
-- [ ] 02-02: TBD
+- [ ] 02-01-PLAN.md — Task schema, loader, and scoring engine with four scoring methods
+- [ ] 02-02-PLAN.md — 15 benchmark task YAML files, tasks CLI command, DB schema extension, run command scoring integration
 
 ### Phase 3: Benchmark Orchestration & Reliability
 **Goal**: User can run a complete benchmark across multiple models with reliable execution and graceful failure handling
@@ -90,6 +90,6 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. CLI Foundation & Model Connectivity | 0/2 | Planning complete | - |
-| 2. Task Suite & Scoring Engine | 0/2 | Not started | - |
+| 2. Task Suite & Scoring Engine | 0/2 | Planning complete | - |
 | 3. Benchmark Orchestration & Reliability | 0/2 | Not started | - |
 | 4. Results & Comparison | 0/2 | Not started | - |
