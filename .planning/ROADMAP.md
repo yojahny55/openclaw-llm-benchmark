@@ -60,11 +60,11 @@ Plans:
   3. System retries failed API calls (up to 3 attempts with backoff) and skips unavailable models while reporting partial results
   4. System saves results incrementally so a crash mid-run does not lose completed task results
   5. System enforces identical parameters (temperature, max_tokens) across all models for fair comparison
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 03-01: TBD
-- [ ] 03-02: TBD
+- [ ] 03-01-PLAN.md — Task filtering module and generic retry utility with error classification
+- [ ] 03-02-PLAN.md — Wire filtering, progress, retry, failure handling, and run summary into run command
 
 ### Phase 4: Results & Comparison
 **Goal**: User can view, compare, and review benchmark results across models and across runs
@@ -91,5 +91,5 @@ Phases execute in numeric order: 1 -> 2 -> 3 -> 4
 |-------|----------------|--------|-----------|
 | 1. CLI Foundation & Model Connectivity | 0/2 | Planning complete | - |
 | 2. Task Suite & Scoring Engine | 0/2 | Planning complete | - |
-| 3. Benchmark Orchestration & Reliability | 0/2 | Not started | - |
+| 3. Benchmark Orchestration & Reliability | 0/2 | Planning complete | - |
 | 4. Results & Comparison | 0/2 | Not started | - |
