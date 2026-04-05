@@ -8,14 +8,17 @@ import chalk from 'chalk';
 import { loadTasks } from '../../tasks/loader.js';
 import { scoreResponse } from '../../scoring/engine.js';
 import type { ScoringResult } from '../../scoring/types.js';
+import { filterTasks, getAvailableFilters } from '../../tasks/filter.js';
+import { withRetry } from '../../utils/retry.js';
 
 export function registerRunCommand(program: Command): void {
   program
     .command('run')
     .description('Run benchmark against configured models')
     .option('-m, --models <models...>', 'Models to test (by name from config)')
+    .option('-t, --tasks <tasks>', 'Tasks or categories to run (comma-separated)')
     .option('-c, --config <path>', 'Path to config file')
-    .action(async (options: { models?: string[]; config?: string }) => {
+    .action(async (options: { models?: string[]; tasks?: string; config?: string }) => {
       try {
         const config = await loadConfig(options.config);
 
@@ -57,16 +60,44 @@ export function registerRunCommand(program: Command): void {
         const provider = new OpenClawProvider(config.openclaw.base_url, apiKey);
         const tasks = loadTasks();
 
-        console.log(chalk.bold('Running benchmark...'));
-        console.log(chalk.dim(`${tasks.length} tasks across ${new Set(tasks.map(t => t.category)).size} categories`));
+        // Task filtering
+        let filteredTasks = tasks;
+        if (options.tasks) {
+          const filters = options.tasks.split(',').map(f => f.trim()).filter(Boolean);
+          filteredTasks = filterTasks(tasks, filters);
+          if (filteredTasks.length === 0) {
+            const available = getAvailableFilters(tasks);
+            console.error(chalk.red('Error:'), 'No matching tasks found.');
+            console.error('Available tasks:', available.names.join(', '));
+            console.error('Available categories:', available.categories.join(', '));
+            process.exit(1);
+          }
+        }
+
+        // Summary header
+        console.log(chalk.bold('\n=== Benchmark Run ==='));
+        console.log(`Models: ${modelsToRun.map(m => m.name).join(', ')}`);
+        console.log(`Tasks:  ${filteredTasks.length} tasks across ${new Set(filteredTasks.map(t => t.category)).size} categories`);
+        console.log(`Params: temperature=${config.defaults.temperature}, max_tokens=${config.defaults.max_tokens}`);
         console.log();
+
+        // Model-level tracking
+        const modelResults: Array<{ name: string; status: 'completed' | 'skipped'; reason?: string; pass: number; fail: number }> = [];
 
         for (const model of modelsToRun) {
           console.log(chalk.blue(`Testing ${model.name} (${model.id})...`));
           let passCount = 0;
           let failCount = 0;
 
-          for (const task of tasks) {
+          for (const task of filteredTasks) {
+            // Progress display
+            const modelIdx = modelsToRun.indexOf(model) + 1;
+            const taskIdx = filteredTasks.indexOf(task) + 1;
+            process.stdout.write(
+              chalk.dim(`[model ${modelIdx}/${modelsToRun.length}] [task ${taskIdx}/${filteredTasks.length}] `) +
+              `${task.name}...`
+            );
+
             try {
               // Build messages array with optional system prompt
               const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [];
@@ -75,12 +106,22 @@ export function registerRunCommand(program: Command): void {
               }
               messages.push({ role: 'user', content: task.prompt });
 
-              const response = await provider.complete({
-                model: model.id,
-                messages,
-                temperature: config.defaults.temperature,
-                maxTokens: config.defaults.max_tokens,
-              });
+              // Retry wrapping
+              const response = await withRetry(
+                () => provider.complete({
+                  model: model.id,
+                  messages,
+                  temperature: config.defaults.temperature,
+                  maxTokens: config.defaults.max_tokens,
+                }),
+                {
+                  maxAttempts: 3,
+                  baseDelayMs: 1000,
+                  onRetry: (attempt, error) => {
+                    console.log(chalk.dim(`  Retry ${attempt + 1}/3 for ${task.name} on ${model.name}...`));
+                  },
+                }
+              );
 
               // Score the response
               const scoringResult: ScoringResult = scoreResponse(task, response.content);
@@ -111,7 +152,7 @@ export function registerRunCommand(program: Command): void {
               // Display scoring transparency
               const scoreColor = scoringResult.pass ? chalk.green : chalk.red;
               const passLabel = scoringResult.pass ? 'PASS' : 'FAIL';
-              console.log(`  ${scoreColor(`[${task.name}]`)} Score: ${scoreColor(`${scoringResult.score}/5`)} ${scoreColor(passLabel)} (${scoringResult.method})`);
+              console.log(` ${scoreColor(`${scoringResult.score}/5`)} ${scoreColor(passLabel)} (${scoringResult.method})`);
 
               const matchInfo = scoringResult.details.matchInfo.length > 120
                 ? scoringResult.details.matchInfo.slice(0, 120) + '...'
@@ -119,19 +160,64 @@ export function registerRunCommand(program: Command): void {
               console.log(chalk.dim(`    ${matchInfo}`));
             } catch (error) {
               failCount++;
-              console.error(chalk.red(`  [${task.name}] Error: ${error instanceof Error ? error.message : String(error)}`));
+              // Record failed result with score: null
+              db.insert(results).values({
+                id: crypto.randomUUID(),
+                runId,
+                model: model.id,
+                taskName: task.name,
+                prompt: task.prompt,
+                response: error instanceof Error ? error.message : String(error),
+                score: null,
+                scoringMethod: null,
+                scoringDetails: null,
+                latencyMs: null,
+                promptTokens: null,
+                completionTokens: null,
+                createdAt: new Date().toISOString(),
+              }).run();
+              console.log(chalk.red(` FAILED (${error instanceof Error ? error.message : 'unknown error'})`));
             }
           }
 
-          console.log();
-          console.log(`  ${chalk.bold('Summary:')} ${chalk.green(`${passCount} passed`)} / ${chalk.red(`${failCount} failed`)} out of ${tasks.length} tasks`);
+          // Model skip detection
+          if (passCount === 0 && failCount === filteredTasks.length) {
+            modelResults.push({ name: model.name, status: 'skipped', reason: 'all tasks failed', pass: 0, fail: failCount });
+          } else {
+            modelResults.push({ name: model.name, status: 'completed', pass: passCount, fail: failCount });
+          }
+
           console.log();
         }
 
-        // Update run status
+        // Run summary
+        console.log(chalk.bold('\n=== Run Summary ==='));
+        const completed = modelResults.filter(m => m.status === 'completed');
+        const skipped = modelResults.filter(m => m.status === 'skipped');
+        const totalPass = modelResults.reduce((s, m) => s + m.pass, 0);
+        const totalFail = modelResults.reduce((s, m) => s + m.fail, 0);
+
+        console.log(`Models completed: ${completed.length}/${modelResults.length}`);
+        if (skipped.length > 0) {
+          for (const m of skipped) {
+            console.log(chalk.yellow(`  Skipped: ${m.name} (${m.reason})`));
+          }
+        }
+        console.log(`Total: ${chalk.green(`${totalPass} passed`)} / ${chalk.red(`${totalFail} failed`)}`);
+
+        // Run status logic
+        let runStatus: string;
+        if (skipped.length === modelResults.length) {
+          runStatus = 'failed';
+        } else if (skipped.length > 0) {
+          runStatus = 'partial';
+        } else {
+          runStatus = 'completed';
+        }
+
         db.update(runs).set({
           completedAt: new Date().toISOString(),
-          status: 'completed',
+          status: runStatus,
         }).where(eq(runs.id, runId)).run();
 
         console.log(chalk.green('Benchmark complete.'), chalk.dim(`Run ID: ${runId}`));
