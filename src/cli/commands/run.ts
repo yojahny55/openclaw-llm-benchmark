@@ -10,6 +10,8 @@ import { scoreResponse } from '../../scoring/engine.js';
 import type { ScoringResult } from '../../scoring/types.js';
 import { filterTasks, getAvailableFilters } from '../../tasks/filter.js';
 import { withRetry } from '../../utils/retry.js';
+import { buildComparisonTable, buildCategorySummary, computeCategoryRollups } from '../../results/formatter.js';
+import { buildRunSnapshot, persistRunAsJson } from '../../results/repository.js';
 
 export function registerRunCommand(program: Command): void {
   program
@@ -219,6 +221,48 @@ export function registerRunCommand(program: Command): void {
           completedAt: new Date().toISOString(),
           status: runStatus,
         }).where(eq(runs.id, runId)).run();
+
+        // Build comparison data from this run's results
+        const runResults = db.select().from(results).where(eq(results.runId, runId)).all();
+        const modelNames = modelsToRun.map(m => m.id);
+        const taskCategoryMap = new Map(filteredTasks.map(t => [t.name, t.category]));
+
+        // Build taskResults: Map<taskName, Map<modelId, score>>
+        // Sort by category then task name for consistent display
+        const sortedTaskNames = [...new Set(runResults.map(r => r.taskName))].sort((a, b) => {
+          const catA = taskCategoryMap.get(a) ?? '';
+          const catB = taskCategoryMap.get(b) ?? '';
+          return catA.localeCompare(catB) || a.localeCompare(b);
+        });
+
+        const taskResultsMap = new Map<string, Map<string, number | null>>();
+        for (const taskName of sortedTaskNames) {
+          const modelScores = new Map<string, number | null>();
+          for (const modelId of modelNames) {
+            const result = runResults.find(r => r.taskName === taskName && r.model === modelId);
+            modelScores.set(modelId, result?.score ?? null);
+          }
+          taskResultsMap.set(taskName, modelScores);
+        }
+
+        // Comparison table (per D-04: automatically at end of run)
+        console.log(chalk.bold('\n=== Comparison Table ==='));
+        console.log(buildComparisonTable(modelNames, taskResultsMap));
+
+        // Category summary (per D-17: separate table below comparison)
+        const rollups = computeCategoryRollups(modelNames, taskResultsMap, taskCategoryMap);
+        console.log(chalk.bold('\n=== Category Summary ==='));
+        console.log(buildCategorySummary(rollups, modelNames));
+
+        // JSON persistence (per D-09: at run completion after DB update)
+        try {
+          const runRow = db.select().from(runs).where(eq(runs.id, runId)).all()[0];
+          const snapshot = buildRunSnapshot(runRow, runResults, filteredTasks);
+          const jsonPath = persistRunAsJson(snapshot);
+          console.log(chalk.dim(`Results saved: ${jsonPath}`));
+        } catch (err) {
+          console.error(chalk.yellow('Warning:'), 'Failed to save JSON snapshot:', err instanceof Error ? err.message : String(err));
+        }
 
         console.log(chalk.green('Benchmark complete.'), chalk.dim(`Run ID: ${runId}`));
       } catch (error) {

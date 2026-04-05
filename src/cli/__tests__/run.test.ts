@@ -31,11 +31,34 @@ vi.mock('../../utils/retry.js', () => ({
   withRetry: vi.fn((fn: () => Promise<any>) => fn()),
 }));
 
+vi.mock('../../results/formatter.js', () => ({
+  buildComparisonTable: vi.fn(() => '[comparison table]'),
+  buildCategorySummary: vi.fn(() => '[category summary]'),
+  computeCategoryRollups: vi.fn(() => []),
+}));
+
+vi.mock('../../results/repository.js', () => ({
+  buildRunSnapshot: vi.fn(() => ({
+    id: 'test-id',
+    timestamp: '2026-01-01T00:00:00Z',
+    status: 'completed',
+    config: { models: [], parameters: {}, openclawBaseUrl: '' },
+    tasks: [],
+    results: [],
+    summary: { perModel: {}, perCategory: {} },
+  })),
+  persistRunAsJson: vi.fn(() => '/tmp/test.json'),
+}));
+
 const mockInsertRun = vi.fn().mockReturnValue({ run: vi.fn() });
 const mockInsertResult = vi.fn().mockReturnValue({ run: vi.fn() });
 const mockUpdateSet = vi.fn().mockReturnValue({
   where: vi.fn().mockReturnValue({ run: vi.fn() }),
 });
+
+const mockSelectAll = vi.fn().mockReturnValue([]);
+const mockSelectWhere = vi.fn().mockReturnValue({ all: mockSelectAll });
+const mockSelectFrom = vi.fn().mockReturnValue({ where: mockSelectWhere, all: mockSelectAll });
 
 vi.mock('../../db/client.js', () => ({
   initDb: vi.fn(),
@@ -45,6 +68,9 @@ vi.mock('../../db/client.js', () => ({
     })),
     update: vi.fn(() => ({
       set: mockUpdateSet,
+    })),
+    select: vi.fn(() => ({
+      from: mockSelectFrom,
     })),
   })),
   resetDb: vi.fn(),
