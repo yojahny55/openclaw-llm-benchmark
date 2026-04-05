@@ -11,7 +11,7 @@ Requirements for initial release. Each maps to roadmap phases.
 
 - [x] **CLI-01**: User can run `llm-bench run` to execute a full benchmark suite with zero configuration
 - [x] **CLI-02**: User can specify models to test via `--models` flag or config file
-- [ ] **CLI-03**: User can specify tasks to run via `--tasks` flag
+- [x] **CLI-03**: User can specify tasks to run via `--tasks` flag
 - [x] **CLI-04**: User can view help and usage with `--help` on all commands
 - [ ] **CLI-05**: User sees progress indication (current model/task, count remaining) during benchmark execution
 
@@ -45,7 +45,7 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### Reliability
 
-- [ ] **RLBL-01**: System retries failed API calls with exponential backoff (3 attempts)
+- [x] **RLBL-01**: System retries failed API calls with exponential backoff (3 attempts)
 - [ ] **RLBL-02**: System skips unavailable models gracefully and reports partial results
 - [ ] **RLBL-03**: System saves results incrementally so a crash does not lose completed work
 - [ ] **RLBL-04**: System enforces consistent parameters across models (temperature, max_tokens) for fair comparison
@@ -99,7 +99,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 |-------------|-------|--------|
 | CLI-01 | Phase 1 | Complete |
 | CLI-02 | Phase 1 | Complete |
-| CLI-03 | Phase 3 | Pending |
+| CLI-03 | Phase 3 | Complete |
 | CLI-04 | Phase 1 | Complete |
 | CLI-05 | Phase 3 | Pending |
 | MODL-01 | Phase 1 | Complete |
@@ -118,7 +118,7 @@ Which phases cover which requirements. Updated during roadmap creation.
 | RSLT-03 | Phase 4 | Pending |
 | RSLT-04 | Phase 4 | Pending |
 | RSLT-05 | Phase 4 | Pending |
-| RLBL-01 | Phase 3 | Pending |
+| RLBL-01 | Phase 3 | Complete |
 | RLBL-02 | Phase 3 | Pending |
 | RLBL-03 | Phase 3 | Pending |
 | RLBL-04 | Phase 3 | Pending |
