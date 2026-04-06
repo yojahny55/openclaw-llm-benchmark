@@ -20,6 +20,13 @@ export function registerResultsCommand(program: Command): void {
     .description('List and view benchmark results')
     .argument('[run]', 'Run number (1=most recent) or run ID to view details')
     .option('--verbose', 'Show full untruncated model responses')
+    .addHelpText('after', `
+Examples:
+  $ llm-bench results                      List recent benchmark runs
+  $ llm-bench results 1                    View most recent run details
+  $ llm-bench results 2 --verbose          View second most recent with full responses
+
+See also: llm-bench run, llm-bench judge`)
     .action(async (run?: string, options?: { verbose?: boolean }) => {
       try {
         initDb();

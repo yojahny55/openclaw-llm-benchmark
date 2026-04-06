@@ -11,6 +11,11 @@ export function registerTasksCommand(program: Command): void {
   program
     .command('tasks')
     .description('List available benchmark tasks')
+    .addHelpText('after', `
+Examples:
+  $ llm-bench tasks                        List all available benchmark tasks
+
+See also: llm-bench run`)
     .action(async () => {
       try {
         const tasks = loadTasks();

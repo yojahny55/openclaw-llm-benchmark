@@ -17,6 +17,12 @@ export function registerJudgeCommand(program: Command): void {
     .description('Re-judge a previous run with an LLM judge model')
     .requiredOption('--judge <model>', 'Model to use as judge')
     .option('-c, --config <path>', 'Path to config file')
+    .addHelpText('after', `
+Examples:
+  $ llm-bench judge 1 --judge kimi-k2      Re-judge most recent run
+  $ llm-bench judge 2 --judge qwen-plus    Re-judge second most recent run
+
+See also: llm-bench run --judge, llm-bench results`)
     .action(async (runIdInput: string, options: { judge: string; config?: string }) => {
       try {
         const config = await loadConfig(options.config);

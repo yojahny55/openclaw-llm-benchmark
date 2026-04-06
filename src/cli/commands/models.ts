@@ -8,6 +8,12 @@ export function registerModelsCommand(program: Command): void {
     .command('models')
     .description('List configured models')
     .option('-c, --config <path>', 'Path to config file')
+    .addHelpText('after', `
+Examples:
+  $ llm-bench models                       List all configured models
+  $ llm-bench models -c ./my-config.yaml   Use a specific config file
+
+See also: llm-bench run, llm-bench tasks`)
     .action(async (options: { config?: string }) => {
       try {
         const config = await loadConfig(options.config);

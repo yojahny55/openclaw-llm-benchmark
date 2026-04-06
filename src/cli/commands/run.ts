@@ -25,6 +25,14 @@ export function registerRunCommand(program: Command): void {
     .option('-t, --tasks <tasks>', 'Tasks or categories to run (comma-separated)')
     .option('-c, --config <path>', 'Path to config file')
     .option('--judge <model>', 'Model to use as LLM judge for scoring')
+    .addHelpText('after', `
+Examples:
+  $ llm-bench run                          Run all tasks against all configured models
+  $ llm-bench run -m gpt-4o -m kimi-k2    Run against specific models only
+  $ llm-bench run -t coding,reasoning      Run specific task categories
+  $ llm-bench run --judge qwen-plus        Run with LLM judge scoring
+
+See also: llm-bench results, llm-bench judge`)
     .action(async (options: { models?: string[]; tasks?: string; config?: string; judge?: string }) => {
       try {
         const config = await loadConfig(options.config);
