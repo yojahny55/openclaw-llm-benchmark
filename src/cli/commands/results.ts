@@ -114,6 +114,25 @@ export function registerResultsCommand(program: Command): void {
           taskResults.set(taskName, modelScores);
         }
 
+        // Detect judge data presence (D-09: single check for entire table)
+        const hasJudgeData = resultRows.some(r => r.judgeScore !== null);
+
+        // Build judge results map (parallel to taskResults)
+        const judgeTaskResults = hasJudgeData
+          ? (() => {
+              const map = new Map<string, Map<string, number | null>>();
+              for (const taskName of sortedTaskNames) {
+                const modelScores = new Map<string, number | null>();
+                for (const modelId of modelNames) {
+                  const result = resultRows.find(r => r.taskName === taskName && r.model === modelId);
+                  modelScores.set(modelId, result?.judgeScore ?? null);
+                }
+                map.set(taskName, modelScores);
+              }
+              return map;
+            })()
+          : undefined;
+
         // Print run header
         console.log(chalk.bold('\n=== Run Details ==='));
         console.log(`Date: ${runRow.startedAt}`);
@@ -122,21 +141,44 @@ export function registerResultsCommand(program: Command): void {
 
         // Comparison table
         console.log(chalk.bold('\n=== Comparison Table ==='));
-        console.log(buildComparisonTable(modelNames, taskResults));
+        console.log(buildComparisonTable(modelNames, taskResults, judgeTaskResults));
 
         // Category summary
-        const rollups = computeCategoryRollups(modelNames, taskResults, taskCategoryMap);
+        const rollups = computeCategoryRollups(modelNames, taskResults, taskCategoryMap, judgeTaskResults);
         console.log(chalk.bold('\n=== Category Summary ==='));
         console.log(buildCategorySummary(rollups, modelNames));
 
-        // Detail view with per-model breakdown
-        const detailResults = new Map<string, Map<string, { score: number | null; response: string }>>();
+        // Detail view with per-model breakdown (including judge fields)
+        const detailResults = new Map<string, Map<string, {
+          score: number | null;
+          response: string;
+          judgeScore?: number | null;
+          judgeReasoning?: string | null;
+        }>>();
         for (const taskName of sortedTaskNames) {
-          const modelMap = new Map<string, { score: number | null; response: string }>();
+          const modelMap = new Map<string, {
+            score: number | null;
+            response: string;
+            judgeScore?: number | null;
+            judgeReasoning?: string | null;
+          }>();
           for (const modelId of modelNames) {
             const result = resultRows.find(r => r.taskName === taskName && r.model === modelId);
             if (result) {
-              modelMap.set(modelId, { score: result.score, response: result.response });
+              // Parse judgeDetails for reasoning
+              let judgeReasoning: string | null = null;
+              if (result.judgeDetails) {
+                try {
+                  const details = JSON.parse(result.judgeDetails);
+                  judgeReasoning = details.reasoning ?? null;
+                } catch { /* ignore parse errors */ }
+              }
+              modelMap.set(modelId, {
+                score: result.score,
+                response: result.response,
+                judgeScore: result.judgeScore ?? null,
+                judgeReasoning,
+              });
             }
           }
           detailResults.set(taskName, modelMap);

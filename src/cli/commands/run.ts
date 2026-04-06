@@ -319,12 +319,28 @@ export function registerRunCommand(program: Command): void {
           taskResultsMap.set(taskName, modelScores);
         }
 
+        // Build judge results map for dual-column display (D-11)
+        const judgeTaskResultsMap = judgeModel
+          ? (() => {
+              const map = new Map<string, Map<string, number | null>>();
+              for (const taskName of sortedTaskNames) {
+                const modelScores = new Map<string, number | null>();
+                for (const modelId of modelNames) {
+                  const result = runResults.find(r => r.taskName === taskName && r.model === modelId);
+                  modelScores.set(modelId, result?.judgeScore ?? null);
+                }
+                map.set(taskName, modelScores);
+              }
+              return map;
+            })()
+          : undefined;
+
         // Comparison table (per D-04: automatically at end of run)
         console.log(chalk.bold('\n=== Comparison Table ==='));
-        console.log(buildComparisonTable(modelNames, taskResultsMap));
+        console.log(buildComparisonTable(modelNames, taskResultsMap, judgeTaskResultsMap));
 
         // Category summary (per D-17: separate table below comparison)
-        const rollups = computeCategoryRollups(modelNames, taskResultsMap, taskCategoryMap);
+        const rollups = computeCategoryRollups(modelNames, taskResultsMap, taskCategoryMap, judgeTaskResultsMap);
         console.log(chalk.bold('\n=== Category Summary ==='));
         console.log(buildCategorySummary(rollups, modelNames));
 
