@@ -263,6 +263,56 @@ describe('buildRunListTable', () => {
   });
 });
 
+describe('buildDetailView with judge data', () => {
+  it('shows "Judge:" line with score when judgeScore is present', () => {
+    const taskResults = new Map<string, Map<string, { score: number | null; response: string; judgeScore?: number | null; judgeReasoning?: string | null }>>();
+    taskResults.set('task1', new Map([['M1', { score: 4, response: 'answer', judgeScore: 4, judgeReasoning: 'Good answer with solid reasoning' }]]));
+
+    const result = buildDetailView(['M1'], taskResults, false);
+    expect(result).toContain('Judge:');
+    expect(result).toContain('4/5');
+    expect(result).toContain('Good answer with solid reasoning');
+  });
+
+  it('shows "Judge:" with score but no reasoning when judgeReasoning is null', () => {
+    const taskResults = new Map<string, Map<string, { score: number | null; response: string; judgeScore?: number | null; judgeReasoning?: string | null }>>();
+    taskResults.set('task1', new Map([['M1', { score: 4, response: 'answer', judgeScore: 3, judgeReasoning: null }]]));
+
+    const result = buildDetailView(['M1'], taskResults, false);
+    expect(result).toContain('Judge:');
+    expect(result).toContain('3/5');
+  });
+
+  it('shows dim "Judge: --" when judgeScore is null but run has judge data', () => {
+    const taskResults = new Map<string, Map<string, { score: number | null; response: string; judgeScore?: number | null; judgeReasoning?: string | null }>>();
+    taskResults.set('task1', new Map([
+      ['M1', { score: 4, response: 'answer', judgeScore: 4, judgeReasoning: 'Good' }],
+      ['M2', { score: 3, response: 'answer2', judgeScore: null, judgeReasoning: null }],
+    ]));
+
+    const result = buildDetailView(['M1', 'M2'], taskResults, false);
+    expect(result).toContain('--');
+  });
+
+  it('does not show "Judge:" line when no judge fields exist', () => {
+    const taskResults = new Map<string, Map<string, { score: number | null; response: string }>>();
+    taskResults.set('task1', new Map([['M1', { score: 4, response: 'answer' }]]));
+
+    const result = buildDetailView(['M1'], taskResults, false);
+    expect(result).not.toContain('Judge:');
+  });
+
+  it('truncates judgeReasoning longer than 120 chars', () => {
+    const longReasoning = 'A'.repeat(200);
+    const taskResults = new Map<string, Map<string, { score: number | null; response: string; judgeScore?: number | null; judgeReasoning?: string | null }>>();
+    taskResults.set('task1', new Map([['M1', { score: 4, response: 'answer', judgeScore: 5, judgeReasoning: longReasoning }]]));
+
+    const result = buildDetailView(['M1'], taskResults, false);
+    expect(result).toContain('A'.repeat(120));
+    expect(result).not.toContain('A'.repeat(121));
+  });
+});
+
 describe('buildDetailView', () => {
   it('truncates responses to 200 chars when verbose=false', () => {
     const longResp = 'x'.repeat(250);
