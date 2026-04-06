@@ -45,4 +45,7 @@ export interface TaskResult {
   promptTokens: number;
   completionTokens: number;
   createdAt: string;
+  judgeScore?: number | null;
+  judgeModel?: string | null;
+  judgeDetails?: string | null;
 }

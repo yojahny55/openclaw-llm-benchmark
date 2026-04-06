@@ -6,6 +6,7 @@ export const runs = sqliteTable('runs', {
   completedAt: text('completed_at'),
   config: text('config').notNull(),
   status: text('status').notNull(),
+  judgeModel: text('judge_model'),
 });
 
 export const results = sqliteTable('results', {
@@ -22,4 +23,7 @@ export const results = sqliteTable('results', {
   promptTokens: integer('prompt_tokens'),
   completionTokens: integer('completion_tokens'),
   createdAt: text('created_at').notNull(),
+  judgeScore: real('judge_score'),
+  judgeModel: text('judge_model'),
+  judgeDetails: text('judge_details'),
 });

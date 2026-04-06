@@ -50,6 +50,28 @@ export function initDb(dbPath?: string): void {
     completion_tokens INTEGER,
     created_at TEXT NOT NULL
   )`);
+
+  // Safe column addition — ignores "duplicate column name" errors
+  const addColumnSafe = (table: string, column: string, type: string) => {
+    try {
+      d.run(sql.raw(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`));
+    } catch (e: unknown) {
+      const isDuplicate = (err: unknown): boolean => {
+        if (!(err instanceof Error)) return false;
+        if (err.message.includes('duplicate column')) return true;
+        if ('cause' in err && err.cause instanceof Error) {
+          return err.cause.message.includes('duplicate column');
+        }
+        return false;
+      };
+      if (!isDuplicate(e)) throw e;
+    }
+  };
+
+  addColumnSafe('results', 'judge_score', 'REAL');
+  addColumnSafe('results', 'judge_model', 'TEXT');
+  addColumnSafe('results', 'judge_details', 'TEXT');
+  addColumnSafe('runs', 'judge_model', 'TEXT');
 }
 
 export function resetDb(): void {
