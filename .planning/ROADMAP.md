@@ -52,11 +52,11 @@ Plans:
   2. Judge scores are persisted to DB with the actual judge model ID and chain-of-thought reasoning
   3. User can run `llm-bench judge <run-id>` to score a previous run's stored responses without re-running benchmarks
   4. A failed judge call for one task does not abort remaining judge evaluations or affect deterministic scores
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 06-01: TBD
-- [ ] 06-02: TBD
+- [ ] 06-01-PLAN.md — Wire judge engine into run command with --judge option and inline scoring
+- [ ] 06-02-PLAN.md — Standalone re-judge command (llm-bench judge <run-id>) and CLI registration
 
 ### Phase 7: Dual Score Display
 **Goal**: Users can see both deterministic and judge scores side by side in all result views
