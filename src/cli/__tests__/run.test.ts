@@ -2,13 +2,23 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Command } from 'commander';
 
 // Mock all external dependencies
-const mockJudgeResponse = vi.fn();
+const { mockJudgeResponse } = vi.hoisted(() => ({
+  mockJudgeResponse: vi.fn(),
+}));
 vi.mock('../../judge/index.js', () => ({
   judgeResponse: mockJudgeResponse,
 }));
 
 vi.mock('openai', () => ({
   default: class MockOpenAI { constructor() {} },
+}));
+
+vi.mock('cli-table3', () => ({
+  default: class MockTable {
+    rows: any[] = [];
+    push(...args: any[]) { this.rows.push(...args); }
+    toString() { return '[table]'; }
+  },
 }));
 
 vi.mock('../../config/loader.js', () => ({

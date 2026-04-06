@@ -12,6 +12,10 @@ import { filterTasks, getAvailableFilters } from '../../tasks/filter.js';
 import { withRetry } from '../../utils/retry.js';
 import { buildComparisonTable, buildCategorySummary, computeCategoryRollups } from '../../results/formatter.js';
 import { buildRunSnapshot, persistRunAsJson } from '../../results/repository.js';
+import OpenAI from 'openai';
+import { judgeResponse } from '../../judge/index.js';
+import type { JudgeResult } from '../../judge/index.js';
+import Table from 'cli-table3';
 
 export function registerRunCommand(program: Command): void {
   program
@@ -20,7 +24,8 @@ export function registerRunCommand(program: Command): void {
     .option('-m, --models <models...>', 'Models to test (by name from config)')
     .option('-t, --tasks <tasks>', 'Tasks or categories to run (comma-separated)')
     .option('-c, --config <path>', 'Path to config file')
-    .action(async (options: { models?: string[]; tasks?: string; config?: string }) => {
+    .option('--judge <model>', 'Model to use as LLM judge for scoring')
+    .action(async (options: { models?: string[]; tasks?: string; config?: string; judge?: string }) => {
       try {
         const config = await loadConfig(options.config);
 
@@ -46,6 +51,17 @@ export function registerRunCommand(program: Command): void {
           process.exit(1);
         }
 
+        // Judge client setup
+        let judgeClient: OpenAI | null = null;
+        const judgeModel = options.judge ?? null;
+        if (judgeModel) {
+          judgeClient = new OpenAI({
+            baseURL: config.openclaw.base_url,
+            apiKey,
+            maxRetries: 0,
+          });
+        }
+
         // Initialize DB and create run record
         initDb();
         const db = getDb();
@@ -56,6 +72,7 @@ export function registerRunCommand(program: Command): void {
           startedAt,
           config: JSON.stringify(config),
           status: 'running',
+          judgeModel: judgeModel,
         }).run();
 
         // Create provider and load tasks
@@ -81,7 +98,16 @@ export function registerRunCommand(program: Command): void {
         console.log(`Models: ${modelsToRun.map(m => m.name).join(', ')}`);
         console.log(`Tasks:  ${filteredTasks.length} tasks across ${new Set(filteredTasks.map(t => t.category)).size} categories`);
         console.log(`Params: temperature=${config.defaults.temperature}, max_tokens=${config.defaults.max_tokens}`);
+        if (judgeModel) {
+          console.log(`Judge:  ${judgeModel}`);
+        }
         console.log();
+
+        // Judge tracking for summary
+        const judgeModelScores = new Map<string, number[]>();
+        let judgeSuccessCount = 0;
+        let judgeFailCount = 0;
+        let judgeSkipCount = 0;
 
         // Model-level tracking
         const modelResults: Array<{ name: string; status: 'completed' | 'skipped'; reason?: string; pass: number; fail: number }> = [];
@@ -134,6 +160,33 @@ export function registerRunCommand(program: Command): void {
                 failCount++;
               }
 
+              // Judge scoring (inline, after deterministic scoring)
+              let judgeResult: JudgeResult | null = null;
+              if (judgeClient && judgeModel) {
+                try {
+                  judgeResult = await judgeResponse(
+                    {
+                      taskPrompt: task.prompt,
+                      taskCategory: task.category,
+                      modelResponse: response.content,
+                      rubric: (task as any).judge_rubric,
+                    },
+                    judgeModel,
+                    judgeClient,
+                  );
+                  if (judgeResult) {
+                    judgeSuccessCount++;
+                    if (!judgeModelScores.has(model.id)) judgeModelScores.set(model.id, []);
+                    judgeModelScores.get(model.id)!.push(judgeResult.score);
+                  } else {
+                    judgeFailCount++;
+                  }
+                } catch {
+                  judgeResult = null;
+                  judgeFailCount++;
+                }
+              }
+
               // Save result with scoring metadata
               db.insert(results).values({
                 id: crypto.randomUUID(),
@@ -149,12 +202,30 @@ export function registerRunCommand(program: Command): void {
                 promptTokens: response.usage.promptTokens,
                 completionTokens: response.usage.completionTokens,
                 createdAt: new Date().toISOString(),
+                ...(judgeModel ? {
+                  judgeScore: judgeResult?.score ?? null,
+                  judgeModel: judgeResult ? judgeModel : null,
+                  judgeDetails: judgeResult ? JSON.stringify({
+                    reasoning: judgeResult.reasoning,
+                    rubricUsed: judgeResult.rubricUsed,
+                  }) : null,
+                } : {}),
               }).run();
 
               // Display scoring transparency
               const scoreColor = scoringResult.pass ? chalk.green : chalk.red;
               const passLabel = scoringResult.pass ? 'PASS' : 'FAIL';
-              console.log(` ${scoreColor(`${scoringResult.score}/5`)} ${scoreColor(passLabel)} (${scoringResult.method})`);
+              let scoreLine = ` ${scoreColor(`${scoringResult.score}/5`)} ${scoreColor(passLabel)} (${scoringResult.method})`;
+
+              // Judge display
+              if (judgeModel) {
+                if (judgeResult) {
+                  scoreLine += chalk.dim(' | ') + `Judge: ${judgeResult.score}/5`;
+                } else {
+                  scoreLine += chalk.dim(' | ') + chalk.dim.yellow('Judge: FAILED');
+                }
+              }
+              console.log(scoreLine);
 
               const matchInfo = scoringResult.details.matchInfo.length > 120
                 ? scoringResult.details.matchInfo.slice(0, 120) + '...'
@@ -179,6 +250,9 @@ export function registerRunCommand(program: Command): void {
                 createdAt: new Date().toISOString(),
               }).run();
               console.log(chalk.red(` FAILED (${error instanceof Error ? error.message : 'unknown error'})`));
+              if (judgeModel) {
+                judgeSkipCount++;
+              }
             }
           }
 
@@ -262,6 +336,24 @@ export function registerRunCommand(program: Command): void {
           console.log(chalk.dim(`Results saved: ${jsonPath}`));
         } catch (err) {
           console.error(chalk.yellow('Warning:'), 'Failed to save JSON snapshot:', err instanceof Error ? err.message : String(err));
+        }
+
+        // Judge summary
+        if (judgeModel) {
+          console.log(chalk.bold('\n=== Judge Summary ==='));
+          console.log(`Judge model: ${judgeModel}`);
+          console.log(`Tasks judged: ${judgeSuccessCount} | Failed: ${judgeFailCount} | Skipped: ${judgeSkipCount}`);
+
+          if (judgeModelScores.size > 0) {
+            const table = new Table({
+              head: ['Model', 'Avg Judge Score', 'Tasks Judged'],
+            });
+            for (const [modelId, scores] of judgeModelScores) {
+              const avg = (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1);
+              table.push([modelId, `${avg}/5`, `${scores.length}`]);
+            }
+            console.log(table.toString());
+          }
         }
 
         console.log(chalk.green('Benchmark complete.'), chalk.dim(`Run ID: ${runId}`));
