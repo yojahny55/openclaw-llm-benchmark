@@ -40,8 +40,8 @@
 **Plans**: 2 plans
 
 Plans:
-- [ ] 05-01-PLAN.md — DB schema migration, task schema extension, judge type definitions
-- [ ] 05-02-PLAN.md — Judge engine with rubric resolution, prompt building, structured output + fallback
+- [x] 05-01-PLAN.md — DB schema migration, task schema extension, judge type definitions
+- [x] 05-02-PLAN.md — Judge engine with rubric resolution, prompt building, structured output + fallback
 
 ### Phase 6: Judge Integration & Re-judge
 **Goal**: Users can trigger judge scoring during benchmark runs and re-judge previous runs without re-executing benchmarks
