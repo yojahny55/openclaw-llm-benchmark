@@ -2,6 +2,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Command } from 'commander';
 
 // Mock all external dependencies
+const mockJudgeResponse = vi.fn();
+vi.mock('../../judge/index.js', () => ({
+  judgeResponse: mockJudgeResponse,
+}));
+
+vi.mock('openai', () => ({
+  default: class MockOpenAI { constructor() {} },
+}));
+
 vi.mock('../../config/loader.js', () => ({
   loadConfig: vi.fn(),
 }));
@@ -370,5 +379,166 @@ describe('run command', () => {
     expect(logOutput).toContain('=== Run Summary ===');
     expect(logOutput).toContain('Skipped:');
     expect(logOutput).toContain('GPT-4o');
+  });
+
+  // === Judge integration tests ===
+
+  it('accepts --judge option', () => {
+    const runCmd = program.commands.find(c => c.name() === 'run');
+    const judgeOption = runCmd!.options.find(o => o.long === '--judge');
+    expect(judgeOption).toBeDefined();
+  });
+
+  it('calls judgeResponse for each task when --judge is provided', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'gpt-4o',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+    mockJudgeResponse.mockResolvedValue({
+      score: 4,
+      reasoning: 'good',
+      judgeModel: 'gpt-4o',
+      rubricUsed: 'category-default',
+    });
+
+    await program.parseAsync(['run', '--models', 'GPT-4o', '--judge', 'gpt-4o'], { from: 'user' });
+
+    expect(mockJudgeResponse).toHaveBeenCalledTimes(testTasks.length);
+    const firstCallArgs = mockJudgeResponse.mock.calls[0];
+    expect(firstCallArgs[0]).toEqual(expect.objectContaining({
+      taskPrompt: testTasks[0].prompt,
+      taskCategory: testTasks[0].category,
+      modelResponse: '4',
+    }));
+    expect(firstCallArgs[1]).toBe('gpt-4o');
+  });
+
+  it('persists judge scores to result insert', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'gpt-4o',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+    mockJudgeResponse.mockResolvedValue({
+      score: 4,
+      reasoning: 'good',
+      judgeModel: 'gpt-4o',
+      rubricUsed: 'category-default',
+    });
+
+    await program.parseAsync(['run', '--models', 'GPT-4o', '--judge', 'gpt-4o'], { from: 'user' });
+
+    const firstResult = mockInsertResult.mock.calls[0][0];
+    expect(firstResult.judgeScore).toBe(4);
+    expect(firstResult.judgeModel).toBe('gpt-4o');
+    expect(firstResult.judgeDetails).toContain('"reasoning"');
+    expect(firstResult.judgeDetails).toContain('good');
+  });
+
+  it('stores judgeModel on runs table when --judge provided', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'gpt-4o',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+    mockJudgeResponse.mockResolvedValue({
+      score: 4,
+      reasoning: 'good',
+      judgeModel: 'gpt-4o',
+      rubricUsed: 'category-default',
+    });
+
+    await program.parseAsync(['run', '--models', 'GPT-4o', '--judge', 'gpt-4o'], { from: 'user' });
+
+    const runValues = mockInsertRun.mock.calls[0][0];
+    expect(runValues.judgeModel).toBe('gpt-4o');
+  });
+
+  it('judge failure stores null and does not abort', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'gpt-4o',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+    mockJudgeResponse
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        score: 3,
+        reasoning: 'ok',
+        judgeModel: 'gpt-4o',
+        rubricUsed: 'category-default',
+      });
+
+    await program.parseAsync(['run', '--models', 'GPT-4o', '--judge', 'gpt-4o'], { from: 'user' });
+
+    // Both tasks completed
+    expect(mockInsertResult).toHaveBeenCalledTimes(testTasks.length);
+    // First result has null judge score
+    expect(mockInsertResult.mock.calls[0][0].judgeScore).toBeNull();
+    // Second result has judge score 3
+    expect(mockInsertResult.mock.calls[1][0].judgeScore).toBe(3);
+  });
+
+  it('does not call judgeResponse when --judge is omitted', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'gpt-4o',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+
+    await program.parseAsync(['run', '--models', 'GPT-4o'], { from: 'user' });
+
+    expect(mockJudgeResponse).not.toHaveBeenCalled();
+    // Result inserts should not have judgeScore set
+    const firstResult = mockInsertResult.mock.calls[0][0];
+    expect(firstResult.judgeScore).toBeUndefined();
+  });
+
+  it('shows Judge: N/5 in output when judge succeeds', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'gpt-4o',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+    mockJudgeResponse.mockResolvedValue({
+      score: 4,
+      reasoning: 'good',
+      judgeModel: 'gpt-4o',
+      rubricUsed: 'category-default',
+    });
+
+    await program.parseAsync(['run', '--models', 'GPT-4o', '--judge', 'gpt-4o'], { from: 'user' });
+
+    const logOutput = vi.mocked(console.log).mock.calls.map(c => c.join(' ')).join('\n');
+    expect(logOutput).toContain('Judge: 4/5');
+  });
+
+  it('shows Judge: FAILED when judge returns null', async () => {
+    mockLoadConfig.mockResolvedValueOnce({ ...testConfig });
+    mockComplete.mockResolvedValue({
+      content: '4',
+      model: 'gpt-4o',
+      usage: { promptTokens: 10, completionTokens: 1 },
+      latencyMs: 100,
+    });
+    mockJudgeResponse.mockResolvedValue(null);
+
+    await program.parseAsync(['run', '--models', 'GPT-4o', '--judge', 'gpt-4o'], { from: 'user' });
+
+    const logOutput = vi.mocked(console.log).mock.calls.map(c => c.join(' ')).join('\n');
+    expect(logOutput).toContain('Judge: FAILED');
   });
 });
