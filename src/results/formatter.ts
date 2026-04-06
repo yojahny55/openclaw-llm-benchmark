@@ -275,9 +275,19 @@ export function buildRunListTable(entries: RunListEntry[]): string {
  */
 export function buildDetailView(
   models: string[],
-  taskResults: Map<string, Map<string, { score: number | null; response: string }>>,
+  taskResults: Map<string, Map<string, {
+    score: number | null;
+    response: string;
+    judgeScore?: number | null;
+    judgeReasoning?: string | null;
+  }>>,
   verbose: boolean,
 ): string {
+  // Detect whether any result in the entire dataset has judge data (D-09 pattern)
+  const hasJudgeData = [...taskResults.values()].some(modelMap =>
+    [...modelMap.values()].some(r => r.judgeScore !== null && r.judgeScore !== undefined)
+  );
+
   const lines: string[] = [];
 
   for (const model of models) {
@@ -292,6 +302,19 @@ export function buildDetailView(
       lines.push(`  ${chalk.bold(taskName)}: ${formatScore(result.score)}`);
       const response = verbose ? result.response : truncateResponse(result.response);
       lines.push(`  ${chalk.dim('Response:')} ${response}`);
+
+      // Judge score display (D-07, D-08)
+      if (result.judgeScore !== null && result.judgeScore !== undefined) {
+        const reasoningPart = result.judgeReasoning
+          ? ' -- ' + (result.judgeReasoning.length > 120
+              ? result.judgeReasoning.slice(0, 120) + '...'
+              : result.judgeReasoning)
+          : '';
+        lines.push(`  ${chalk.dim('Judge:')} ${formatScore(result.judgeScore)}${reasoningPart}`);
+      } else if (hasJudgeData) {
+        lines.push(`  ${chalk.dim('Judge: --')}`);
+      }
+
       lines.push('');
     }
   }
