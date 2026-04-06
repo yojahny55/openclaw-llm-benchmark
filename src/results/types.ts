@@ -44,4 +44,5 @@ export interface CategoryRollup {
   category: string;
   taskCount: number;
   scores: Map<string, number | null>; // model -> mean score (null if all tasks null)
+  judgeScores?: Map<string, number | null>; // model -> mean judge score (optional, dual-column mode)
 }

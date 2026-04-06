@@ -148,6 +148,107 @@ describe('buildCategorySummary', () => {
   });
 });
 
+describe('buildComparisonTable dual-column mode', () => {
+  const taskResults = new Map<string, Map<string, number | null>>([
+    ['t1', new Map([['M1', 5], ['M2', 3]])],
+    ['t2', new Map([['M1', 4], ['M2', 2]])],
+  ]);
+  const judgeResults = new Map<string, Map<string, number | null>>([
+    ['t1', new Map([['M1', 4], ['M2', 4]])],
+    ['t2', new Map([['M1', 3], ['M2', 1]])],
+  ]);
+
+  it('renders "Det" and "Judge" in headers when judgeResults provided', () => {
+    const result = buildComparisonTable(['M1', 'M2'], taskResults, judgeResults);
+    expect(result).toContain('Det');
+    expect(result).toContain('Judge');
+  });
+
+  it('renders identically to v1.0 when judgeResults is undefined (no Det/Judge)', () => {
+    const result = buildComparisonTable(['M1', 'M2'], taskResults, undefined);
+    expect(result).not.toContain('Det');
+    expect(result).not.toContain('Judge');
+  });
+
+  it('Overall row contains two formatted scores per model when judgeResults provided', () => {
+    const result = buildComparisonTable(['M1', 'M2'], taskResults, judgeResults);
+    expect(result).toContain('Overall');
+    // Should have both det and judge scores rendered
+    // M1 det mean = (5+4)/2 = 4.5, M1 judge mean = (4+3)/2 = 3.5
+    expect(result).toContain('4.5/5');
+    expect(result).toContain('3.5/5');
+  });
+
+  it('handles null judge scores with "--"', () => {
+    const judgeWithNull = new Map<string, Map<string, number | null>>([
+      ['t1', new Map([['M1', null]])],
+    ]);
+    const singleTaskResults = new Map<string, Map<string, number | null>>([
+      ['t1', new Map([['M1', 5]])],
+    ]);
+    const result = buildComparisonTable(['M1'], singleTaskResults, judgeWithNull);
+    expect(result).toContain('--');
+    expect(result).toContain('Det');
+  });
+});
+
+describe('computeCategoryRollups with judge data', () => {
+  it('populates judgeScores on returned CategoryRollup when judgeResults provided', () => {
+    const taskResults = new Map<string, Map<string, number | null>>([
+      ['t1', new Map([['M1', 4]])],
+      ['t2', new Map([['M1', 2]])],
+    ]);
+    const judgeResults = new Map<string, Map<string, number | null>>([
+      ['t1', new Map([['M1', 5]])],
+      ['t2', new Map([['M1', 3]])],
+    ]);
+    const taskCategoryMap = new Map([['t1', 'reasoning'], ['t2', 'reasoning']]);
+
+    const rollups = computeCategoryRollups(['M1'], taskResults, taskCategoryMap, judgeResults);
+    expect(rollups[0].judgeScores).toBeDefined();
+    expect(rollups[0].judgeScores!.get('M1')).toBe(4); // mean of 5 and 3
+  });
+
+  it('returns CategoryRollup with judgeScores undefined when no judgeResults', () => {
+    const taskResults = new Map<string, Map<string, number | null>>([
+      ['t1', new Map([['M1', 4]])],
+    ]);
+    const taskCategoryMap = new Map([['t1', 'reasoning']]);
+
+    const rollups = computeCategoryRollups(['M1'], taskResults, taskCategoryMap);
+    expect(rollups[0].judgeScores).toBeUndefined();
+  });
+});
+
+describe('buildCategorySummary dual-column mode', () => {
+  it('renders dual columns when rollups have judgeScores', () => {
+    const rollups: CategoryRollup[] = [
+      {
+        category: 'Reasoning',
+        taskCount: 2,
+        scores: new Map([['M1', 4], ['M2', 3]]),
+        judgeScores: new Map([['M1', 5], ['M2', 2]]),
+      },
+    ];
+    const result = buildCategorySummary(rollups, ['M1', 'M2']);
+    expect(result).toContain('Det');
+    expect(result).toContain('Judge');
+  });
+
+  it('renders single-column v1.0 when rollups have no judgeScores', () => {
+    const rollups: CategoryRollup[] = [
+      {
+        category: 'Reasoning',
+        taskCount: 2,
+        scores: new Map([['M1', 4]]),
+      },
+    ];
+    const result = buildCategorySummary(rollups, ['M1']);
+    expect(result).not.toContain('Det');
+    expect(result).not.toContain('Judge');
+  });
+});
+
 describe('buildRunListTable', () => {
   it('renders row numbers, date, models, task count, status', () => {
     const entries: RunListEntry[] = [
