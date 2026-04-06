@@ -55,8 +55,8 @@ Plans:
 **Plans**: 2 plans
 
 Plans:
-- [ ] 06-01-PLAN.md — Wire judge engine into run command with --judge option and inline scoring
-- [ ] 06-02-PLAN.md — Standalone re-judge command (llm-bench judge <run-id>) and CLI registration
+- [x] 06-01-PLAN.md — Wire judge engine into run command with --judge option and inline scoring
+- [x] 06-02-PLAN.md — Standalone re-judge command (llm-bench judge <run-id>) and CLI registration
 
 ### Phase 7: Dual Score Display
 **Goal**: Users can see both deterministic and judge scores side by side in all result views
@@ -67,11 +67,12 @@ Plans:
   2. Category rollup summaries include both deterministic and judge averages when judge data exists
   3. Results detail view shows judge score and reasoning alongside deterministic score for each task
   4. When no judge data exists (older runs or runs without --judge), display renders identically to v1.0 output
-**Plans**: TBD
+**Plans**: 2 plans
 **UI hint**: yes
 
 Plans:
-- [ ] 07-01: TBD
+- [ ] 07-01-PLAN.md — Extend formatter functions for dual-column (Det/Judge) rendering in comparison tables and category summaries
+- [ ] 07-02-PLAN.md — Wire judge data through call sites and extend detail view with judge score + reasoning
 
 ### Phase 8: Documentation & Help
 **Goal**: New users can install, configure, and run their first benchmark without external guidance
@@ -99,5 +100,5 @@ Phases execute in numeric order: 5 -> 6 -> 7 -> 8
 | 4. Results & Comparison | v1.0 | 2/2 | Complete | 2026-04-05 |
 | 5. Judge Foundation & Engine | v1.1 | 0/2 | Not started | - |
 | 6. Judge Integration & Re-judge | v1.1 | 0/2 | Not started | - |
-| 7. Dual Score Display | v1.1 | 0/1 | Not started | - |
+| 7. Dual Score Display | v1.1 | 0/2 | Not started | - |
 | 8. Documentation & Help | v1.1 | 0/1 | Not started | - |
