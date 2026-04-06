@@ -71,8 +71,8 @@ Plans:
 **UI hint**: yes
 
 Plans:
-- [ ] 07-01-PLAN.md — Extend formatter functions for dual-column (Det/Judge) rendering in comparison tables and category summaries
-- [ ] 07-02-PLAN.md — Wire judge data through call sites and extend detail view with judge score + reasoning
+- [x] 07-01-PLAN.md — Extend formatter functions for dual-column (Det/Judge) rendering in comparison tables and category summaries
+- [x] 07-02-PLAN.md — Wire judge data through call sites and extend detail view with judge score + reasoning
 
 ### Phase 8: Documentation & Help
 **Goal**: New users can install, configure, and run their first benchmark without external guidance
@@ -82,10 +82,11 @@ Plans:
   1. README contains installation steps, OpenClaw API key configuration, model setup, and usage examples for all commands including the new judge command
   2. Task authoring guide explains how to write custom benchmark tasks including all scoring methods, judge rubrics, and a complete annotated example
   3. Every command (run, models, tasks, results, judge) has --help output that includes usage examples and descriptions of all flags
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 08-01: TBD
+- [ ] 08-01-PLAN.md — README with quickstart, configuration, command reference, and task authoring guide
+- [ ] 08-02-PLAN.md — Comprehensive --help text with examples and cross-references on all 5 commands
 
 ## Progress
 
@@ -101,4 +102,4 @@ Phases execute in numeric order: 5 -> 6 -> 7 -> 8
 | 5. Judge Foundation & Engine | v1.1 | 0/2 | Not started | - |
 | 6. Judge Integration & Re-judge | v1.1 | 0/2 | Not started | - |
 | 7. Dual Score Display | v1.1 | 0/2 | Not started | - |
-| 8. Documentation & Help | v1.1 | 0/1 | Not started | - |
+| 8. Documentation & Help | v1.1 | 0/2 | Not started | - |
