@@ -34,38 +34,65 @@ export function truncateResponse(response: string, maxLength: number = 200): str
 export function buildComparisonTable(
   models: string[],
   taskResults: Map<string, Map<string, number | null>>,
+  judgeResults?: Map<string, Map<string, number | null>>,
 ): string {
+  const hasJudge = judgeResults !== undefined && judgeResults.size > 0;
+
+  const head = hasJudge
+    ? [chalk.bold('Task'), ...models.flatMap(m => [chalk.bold(m + '\nDet'), chalk.bold(m + '\nJudge')])]
+    : [chalk.bold('Task'), ...models.map(m => chalk.bold(m))];
+
   const table = new Table({
-    head: [chalk.bold('Task'), ...models.map(m => chalk.bold(m))],
+    head,
     style: { head: [] },
   });
 
   const modelSums = new Map<string, { total: number; count: number }>();
+  const judgeSums = new Map<string, { total: number; count: number }>();
   for (const m of models) {
     modelSums.set(m, { total: 0, count: 0 });
+    judgeSums.set(m, { total: 0, count: 0 });
   }
 
   for (const [taskName, modelScores] of taskResults) {
-    const row = [taskName, ...models.map(m => {
+    const cells: string[] = [];
+    for (const m of models) {
       const score = modelScores.get(m) ?? null;
       if (score !== null) {
         const sums = modelSums.get(m)!;
         sums.total += score;
         sums.count += 1;
       }
-      return formatScore(score);
-    })];
-    table.push(row);
+      cells.push(formatScore(score));
+
+      if (hasJudge) {
+        const judgeModelScores = judgeResults!.get(taskName);
+        const judgeScore = judgeModelScores?.get(m) ?? null;
+        if (judgeScore !== null) {
+          const js = judgeSums.get(m)!;
+          js.total += judgeScore;
+          js.count += 1;
+        }
+        cells.push(formatScore(judgeScore));
+      }
+    }
+    table.push([taskName, ...cells]);
   }
 
   // Overall row with means
-  const overallRow = [chalk.bold('Overall'), ...models.map(m => {
+  const overallCells: string[] = [];
+  for (const m of models) {
     const sums = modelSums.get(m)!;
-    if (sums.count === 0) return formatScore(null);
-    const mean = Math.round((sums.total / sums.count) * 10) / 10;
-    return formatScore(mean);
-  })];
-  table.push(overallRow);
+    const detMean = sums.count === 0 ? null : Math.round((sums.total / sums.count) * 10) / 10;
+    overallCells.push(formatScore(detMean));
+
+    if (hasJudge) {
+      const js = judgeSums.get(m)!;
+      const judgeMean = js.count === 0 ? null : Math.round((js.total / js.count) * 10) / 10;
+      overallCells.push(formatScore(judgeMean));
+    }
+  }
+  table.push([chalk.bold('Overall'), ...overallCells]);
 
   return table.toString();
 }
@@ -76,40 +103,65 @@ export function buildComparisonTable(
  * Includes an "Overall" row with overall mean per model.
  */
 export function buildCategorySummary(rollups: CategoryRollup[], models: string[]): string {
+  const hasJudge = rollups.some(r => r.judgeScores !== undefined);
+
+  const head = hasJudge
+    ? [chalk.bold('Category'), ...models.flatMap(m => [chalk.bold(m + '\nDet'), chalk.bold(m + '\nJudge')])]
+    : [chalk.bold('Category'), ...models.map(m => chalk.bold(m))];
+
   const table = new Table({
-    head: [chalk.bold('Category'), ...models.map(m => chalk.bold(m))],
+    head,
     style: { head: [] },
   });
 
   const modelSums = new Map<string, { total: number; count: number }>();
+  const judgeSums = new Map<string, { total: number; count: number }>();
   for (const m of models) {
     modelSums.set(m, { total: 0, count: 0 });
+    judgeSums.set(m, { total: 0, count: 0 });
   }
 
   for (const rollup of rollups) {
-    const row = [
-      `${rollup.category} (${rollup.taskCount} task${rollup.taskCount === 1 ? '' : 's'})`,
-      ...models.map(m => {
-        const score = rollup.scores.get(m) ?? null;
-        if (score !== null) {
-          const sums = modelSums.get(m)!;
-          sums.total += score;
-          sums.count += 1;
+    const cells: string[] = [];
+    for (const m of models) {
+      const score = rollup.scores.get(m) ?? null;
+      if (score !== null) {
+        const sums = modelSums.get(m)!;
+        sums.total += score;
+        sums.count += 1;
+      }
+      cells.push(formatScore(score));
+
+      if (hasJudge) {
+        const judgeScore = rollup.judgeScores?.get(m) ?? null;
+        if (judgeScore !== null) {
+          const js = judgeSums.get(m)!;
+          js.total += judgeScore;
+          js.count += 1;
         }
-        return formatScore(score);
-      }),
-    ];
-    table.push(row);
+        cells.push(formatScore(judgeScore));
+      }
+    }
+    table.push([
+      `${rollup.category} (${rollup.taskCount} task${rollup.taskCount === 1 ? '' : 's'})`,
+      ...cells,
+    ]);
   }
 
   // Overall row
-  const overallRow = [chalk.bold('Overall'), ...models.map(m => {
+  const overallCells: string[] = [];
+  for (const m of models) {
     const sums = modelSums.get(m)!;
-    if (sums.count === 0) return formatScore(null);
-    const mean = Math.round((sums.total / sums.count) * 10) / 10;
-    return formatScore(mean);
-  })];
-  table.push(overallRow);
+    const detMean = sums.count === 0 ? null : Math.round((sums.total / sums.count) * 10) / 10;
+    overallCells.push(formatScore(detMean));
+
+    if (hasJudge) {
+      const js = judgeSums.get(m)!;
+      const judgeMean = js.count === 0 ? null : Math.round((js.total / js.count) * 10) / 10;
+      overallCells.push(formatScore(judgeMean));
+    }
+  }
+  table.push([chalk.bold('Overall'), ...overallCells]);
 
   return table.toString();
 }
@@ -122,6 +174,7 @@ export function computeCategoryRollups(
   models: string[],
   taskResults: Map<string, Map<string, number | null>>,
   taskCategoryMap: Map<string, string>,
+  judgeResults?: Map<string, Map<string, number | null>>,
 ): CategoryRollup[] {
   // Group tasks by category
   const categories = new Map<string, string[]>(); // category -> task names
@@ -137,6 +190,7 @@ export function computeCategoryRollups(
 
   for (const [category, taskNames] of categories) {
     const scores = new Map<string, number | null>();
+    const judgeScoreMap = judgeResults ? new Map<string, number | null>() : undefined;
 
     for (const model of models) {
       let total = 0;
@@ -152,13 +206,34 @@ export function computeCategoryRollups(
       }
 
       scores.set(model, count > 0 ? Math.round((total / count) * 10) / 10 : null);
+
+      // Compute judge score averages if judgeResults provided
+      if (judgeResults && judgeScoreMap) {
+        let jTotal = 0;
+        let jCount = 0;
+
+        for (const taskName of taskNames) {
+          const judgeModelScores = judgeResults.get(taskName);
+          const jScore = judgeModelScores?.get(model) ?? null;
+          if (jScore !== null) {
+            jTotal += jScore;
+            jCount += 1;
+          }
+        }
+
+        judgeScoreMap.set(model, jCount > 0 ? Math.round((jTotal / jCount) * 10) / 10 : null);
+      }
     }
 
-    rollups.push({
+    const rollup: CategoryRollup = {
       category,
       taskCount: taskNames.length,
       scores,
-    });
+    };
+    if (judgeScoreMap) {
+      rollup.judgeScores = judgeScoreMap;
+    }
+    rollups.push(rollup);
   }
 
   // Sort by category name for consistent output
