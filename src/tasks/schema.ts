@@ -5,6 +5,7 @@ const BaseTaskSchema = z.object({
   category: z.enum(['reasoning', 'coding', 'instruction_following', 'general_knowledge']),
   prompt: z.string().min(1),
   system_prompt: z.string().optional(),
+  judge_rubric: z.string().optional(),
 });
 
 const ExactMatchTask = BaseTaskSchema.extend({
