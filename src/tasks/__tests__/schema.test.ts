@@ -122,6 +122,92 @@ describe('TaskSchema', () => {
     });
   });
 
+  describe('judge_rubric field', () => {
+    it('parses a task WITH judge_rubric string field', () => {
+      const task = TaskSchema.parse({
+        name: 'rubric-test',
+        category: 'reasoning',
+        prompt: 'What is 2+2?',
+        scoring_method: 'exact_match',
+        expected_output: '4',
+        judge_rubric: 'Score 5 if the answer is exactly 4, score 1 otherwise.',
+      });
+      expect(task.judge_rubric).toBe('Score 5 if the answer is exactly 4, score 1 otherwise.');
+    });
+
+    it('parses a task WITHOUT judge_rubric (field is optional)', () => {
+      const task = TaskSchema.parse({
+        name: 'no-rubric',
+        category: 'reasoning',
+        prompt: 'What is 2+2?',
+        scoring_method: 'exact_match',
+        expected_output: '4',
+      });
+      expect(task.judge_rubric).toBeUndefined();
+    });
+
+    it('rejects judge_rubric with non-string value', () => {
+      expect(() =>
+        TaskSchema.parse({
+          name: 'bad-rubric',
+          category: 'reasoning',
+          prompt: 'What is 2+2?',
+          scoring_method: 'exact_match',
+          expected_output: '4',
+          judge_rubric: 42,
+        })
+      ).toThrow();
+    });
+
+    it('exact_match task accepts judge_rubric', () => {
+      const task = TaskSchema.parse({
+        name: 'em-rubric',
+        category: 'reasoning',
+        prompt: 'test',
+        scoring_method: 'exact_match',
+        expected_output: 'test',
+        judge_rubric: 'rubric for exact match',
+      });
+      expect(task.judge_rubric).toBe('rubric for exact match');
+    });
+
+    it('contains task accepts judge_rubric', () => {
+      const task = TaskSchema.parse({
+        name: 'contains-rubric',
+        category: 'general_knowledge',
+        prompt: 'Capital of France?',
+        scoring_method: 'contains',
+        expected_output: 'Paris',
+        judge_rubric: 'rubric for contains',
+      });
+      expect(task.judge_rubric).toBe('rubric for contains');
+    });
+
+    it('regex task accepts judge_rubric', () => {
+      const task = TaskSchema.parse({
+        name: 'regex-rubric',
+        category: 'coding',
+        prompt: 'Write code',
+        scoring_method: 'regex',
+        expected_pattern: 'function\\s+',
+        judge_rubric: 'rubric for regex',
+      });
+      expect(task.judge_rubric).toBe('rubric for regex');
+    });
+
+    it('constraint_check task accepts judge_rubric', () => {
+      const task = TaskSchema.parse({
+        name: 'cc-rubric',
+        category: 'instruction_following',
+        prompt: 'Write a haiku',
+        scoring_method: 'constraint_check',
+        constraints: [{ type: 'line_count_min', value: 3 }],
+        judge_rubric: 'rubric for constraint check',
+      });
+      expect(task.judge_rubric).toBe('rubric for constraint check');
+    });
+  });
+
   describe('validation errors', () => {
     it('throws ZodError when name is missing', () => {
       expect(() =>
