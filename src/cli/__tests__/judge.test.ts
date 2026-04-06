@@ -1,6 +1,21 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Command } from 'commander';
 
+// Use vi.hoisted for variables referenced inside vi.mock factories
+const {
+  mockJudgeResponse,
+  mockResolveRunIdentifier,
+  mockGetRunResults,
+  mockUpdateSet,
+} = vi.hoisted(() => ({
+  mockJudgeResponse: vi.fn(),
+  mockResolveRunIdentifier: vi.fn(),
+  mockGetRunResults: vi.fn(),
+  mockUpdateSet: vi.fn().mockReturnValue({
+    where: vi.fn().mockReturnValue({ run: vi.fn() }),
+  }),
+}));
+
 // Mock all external dependencies
 vi.mock('../../config/loader.js', () => ({
   loadConfig: vi.fn(),
@@ -12,7 +27,6 @@ vi.mock('openai', () => ({
   },
 }));
 
-const mockJudgeResponse = vi.fn();
 vi.mock('../../judge/index.js', () => ({
   judgeResponse: mockJudgeResponse,
 }));
@@ -21,16 +35,10 @@ vi.mock('../../tasks/loader.js', () => ({
   loadTasks: vi.fn(),
 }));
 
-const mockResolveRunIdentifier = vi.fn();
-const mockGetRunResults = vi.fn();
 vi.mock('../../results/repository.js', () => ({
   resolveRunIdentifier: mockResolveRunIdentifier,
   getRunResults: mockGetRunResults,
 }));
-
-const mockUpdateSet = vi.fn().mockReturnValue({
-  where: vi.fn().mockReturnValue({ run: vi.fn() }),
-});
 
 vi.mock('../../db/client.js', () => ({
   initDb: vi.fn(),
@@ -220,7 +228,6 @@ describe('judge command', () => {
       }),
       'gpt-4o',
       expect.anything(),
-      undefined,
     );
   });
 
