@@ -1,5 +1,21 @@
 # Milestones
 
+## v1.1 LLM-as-Judge & Documentation (Shipped: 2026-04-06)
+
+**Phases completed:** 4 phases, 8 plans, 12 tasks
+
+**Key accomplishments:**
+
+- Nullable judge columns on DB tables with idempotent migration, judge_rubric on task schema, and JudgeResult/JudgeRequest types for downstream engine
+- Judge scoring engine with category rubrics, prompt builder, zodResponseFormat structured output, regex fallback, and never-throwing error handling
+- --judge <model> option wired into run command with inline judge scoring, DB persistence, failure handling, and summary table
+- 1. [Rule 1 - Bug] Fixed vi.mock factory hoisting error
+- RED:
+- Quickstart-first README with full command reference for 5 commands, configuration guide, and task authoring section with scoring methods table and judge rubrics
+- Commit:
+
+---
+
 ## v1.0 MVP (Shipped: 2026-04-05)
 
 **Phases completed:** 4 phases, 8 plans, 18 tasks

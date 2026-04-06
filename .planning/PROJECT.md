@@ -2,7 +2,7 @@
 
 ## What This Is
 
-A CLI application that runs a standardized suite of 15 benchmark tasks against multiple LLM models via OpenClaw (open-source LLM gateway) to produce comparative benchmark results with color-coded ASCII comparison tables, category rollups, and historical run tracking.
+A CLI application that runs a standardized suite of 15 benchmark tasks against multiple LLM models via OpenClaw (open-source LLM gateway) to produce comparative benchmark results with color-coded ASCII comparison tables, category rollups, historical run tracking, and LLM-as-judge qualitative scoring.
 
 ## Core Value
 
@@ -10,18 +10,22 @@ Produce clear, comparable benchmark results across multiple LLM models so the us
 
 ## Current State
 
-Shipped v1.0 MVP with 3,991 LOC TypeScript (Node.js 20+).
+Shipped v1.1 with 5,720 LOC TypeScript (Node.js 20+).
 
 **Tech stack:** Commander.js (CLI), openai SDK (OpenClaw API), Zod 4 (validation), better-sqlite3/Drizzle ORM (persistence), Vitest (testing), chalk/cli-table3 (output).
 
 **Capabilities:**
 - `llm-bench run` — Execute benchmark suite against configured models
+- `llm-bench run --judge <model>` — Run with LLM-as-judge qualitative scoring
 - `llm-bench models` — List configured models
 - `llm-bench tasks` — List available benchmark tasks
-- `llm-bench results` — View past runs and detailed results
+- `llm-bench results` — View past runs with dual deterministic + judge scores
+- `llm-bench judge <run-id>` — Re-judge a previous run without re-executing benchmarks
 - 15 tasks across 4 categories (reasoning, coding, instruction following, general knowledge)
-- 4 scoring methods (exact match, contains, regex, constraint check)
+- 4 deterministic scoring methods + LLM judge scoring (1-5 scale with reasoning)
+- Dual-column comparison tables showing both score types side by side
 - Retry with exponential backoff, incremental persistence, progress indication
+- README with quickstart, command reference, and task authoring guide
 
 ## Requirements
 
@@ -37,9 +41,13 @@ Shipped v1.0 MVP with 3,991 LOC TypeScript (Node.js 20+).
 - ✓ Structured output with per-model scores and comparison tables — v1.0
 - ✓ Human-readable report generation (terminal output) — v1.0
 
+- ✓ LLM-as-judge scoring with configurable judge model — v1.1 (Phase 5+6)
+- ✓ Dual score display (deterministic + LLM judge) in comparison tables — v1.1 (Phase 7)
+- ✓ README and usage documentation — v1.1 (Phase 8)
+
 ### Active
 
-(No active requirements — planning next milestone)
+(No active requirements — define next milestone with `/gsd-new-milestone`)
 
 ### Out of Scope
 
@@ -77,6 +85,28 @@ Shipped v1.0 MVP with 3,991 LOC TypeScript (Node.js 20+).
 | Task YAML at project root | Avoids tsup bundling issues with embedded assets | ✓ Good |
 | SQLite + Drizzle for persistence | Type-safe queries, no external dependencies | ✓ Good — pin Drizzle versions (pre-1.0) |
 | Scoring details as JSON string in SQLite | Flexible schema for varying scoring method outputs | ✓ Good |
+| Zero new dependencies for v1.1 | Existing openai SDK handles judge calls natively | ✓ Good |
+| Pointwise 1-5 scale (not pairwise) | Avoids cost explosion (90 vs 675+ judge calls for 6 models x 15 tasks) | ✓ Good |
+| Judge scores as nullable columns | Non-destructive migration, backward compatible with v1.0 runs | ✓ Good |
+| zodResponseFormat + regex fallback | Handles OpenClaw gateways that don't support structured output | ✓ Good |
+| Task authoring guide in README | Single file for all docs, no separate docs/ folder | ✓ Good |
+
+## Evolution
+
+This document evolves at phase transitions and milestone boundaries.
+
+**After each phase transition** (via `/gsd-transition`):
+1. Requirements invalidated? → Move to Out of Scope with reason
+2. Requirements validated? → Move to Validated with phase reference
+3. New requirements emerged? → Add to Active
+4. Decisions to log? → Add to Key Decisions
+5. "What This Is" still accurate? → Update if drifted
+
+**After each milestone** (via `/gsd-complete-milestone`):
+1. Full review of all sections
+2. Core Value check — still the right priority?
+3. Audit Out of Scope — reasons still valid?
+4. Update Context with current state
 
 ---
-*Last updated: 2026-04-05 after v1.0 milestone*
+*Last updated: 2026-04-06 after v1.1 milestone*

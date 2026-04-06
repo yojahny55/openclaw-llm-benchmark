@@ -46,6 +46,51 @@
 
 ---
 
+## Milestone: v1.1 — LLM-as-Judge & Documentation
+
+**Shipped:** 2026-04-06
+**Phases:** 4 | **Plans:** 8 | **Tasks:** 12
+
+### What Was Built
+- Judge scoring engine with rubric-based prompts, structured output (zodResponseFormat), and regex fallback
+- `--judge <model>` flag on run command with inline scoring and DB persistence
+- Standalone `llm-bench judge <run-id>` re-judge command
+- Dual-column comparison tables showing deterministic and judge scores side by side
+- Category rollups with both score types; detail view with judge reasoning excerpts
+- Comprehensive README with quickstart, command reference, config guide, and task authoring section
+- `--help` text with examples and cross-references on all 5 CLI commands
+
+### What Worked
+- Zero new dependencies — existing openai SDK handled all judge calls natively
+- Nullable column migration was non-destructive, backward compatible with v1.0 data
+- zodResponseFormat + regex fallback handled OpenClaw gateways without structured output support
+- Parallel worktree execution for Wave 1 plans (Phase 8) — both completed simultaneously
+- 2-plan-per-phase pattern continued to work well from v1.0
+
+### What Was Inefficient
+- ROADMAP.md progress table still showed "Not started" / "0/2" for all v1.1 phases despite completion
+- REQUIREMENTS.md checkboxes not auto-updated by phase completion tool — all 9 remained unchecked
+- Some SUMMARY.md one-liner extractions returned malformed data (raw commit messages or test output)
+
+### Patterns Established
+- Judge engine as standalone module (`src/judge/`) with barrel export — clean separation
+- Category default rubrics in code (not YAML) — keeps task files clean
+- `hasJudgeData` boolean detection pattern — single check drives all dual-column rendering
+- Commander.js `.addHelpText('after', ...)` for appending examples to help output
+
+### Key Lessons
+1. openai SDK's zodResponseFormat requires z.object() not z.discriminatedUnion() — this was caught in Phase 5 context
+2. Judge temperature defaults to 0 for reproducibility across re-judge runs
+3. Documentation phase (README + help text) parallelizes perfectly — no file overlap
+4. Pointwise 1-5 scoring avoids quadratic cost explosion vs pairwise comparison (90 vs 675+ calls for 6 models x 15 tasks)
+
+### Cost Observations
+- Model mix: quality profile (opus executors, sonnet checkers/verifiers)
+- Sessions: 2 sessions, ~5 hours total
+- Notable: Phase 8 (docs) was the fastest — both plans completed in parallel in ~2 minutes
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -53,14 +98,18 @@
 | Milestone | Sessions | Phases | Key Change |
 |-----------|----------|--------|------------|
 | v1.0 | 1 | 4 | Initial project — established 2-plan-per-phase pattern |
+| v1.1 | 2 | 4 | Added judge scoring + docs — zero new dependencies, parallel worktree execution |
 
 ### Cumulative Quality
 
 | Milestone | Tasks | Files | LOC |
 |-----------|-------|-------|-----|
 | v1.0 | 18 | 93 | 3,991 TS |
+| v1.1 | 30 | 100+ | 5,720 TS |
 
 ### Top Lessons (Verified Across Milestones)
 
 1. Right-sized phases (2 plans each) enable rapid execution without losing structure
 2. Test-first with real dependencies beats mocking for integration confidence
+3. Zero-dependency additions keep the stack simple — reuse existing SDKs before adding new ones
+4. ROADMAP.md progress table and REQUIREMENTS.md checkboxes need manual sync — automation gaps persist
